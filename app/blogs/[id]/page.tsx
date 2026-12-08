@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { AlertTriangle, ArrowRight, Bot, CheckCircle2, Clock, ExternalLink, Loader2, Pencil, RefreshCw, Send, ShieldAlert, Trash2, Zap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FixHistory } from "@/components/blogs/fix-history";
 import { AgentAvatar, Countdown, Elapsed, LogStream, span } from "@/components/blogs/live";
 import { EASE } from "@/components/motion/primitives";
 import { Button } from "@/components/ui/button";
@@ -97,9 +99,12 @@ function LiveChip({ sent, t }: { sent: PcSent; t?: Timing }) {
   } else if (sent.status === "unreachable") {
     cls = "bg-muted text-muted-foreground";
     body = <>{id} · Paperclip offline</>;
-  } else if (sent.status === "done" || (t?.finishedAt && sent.status !== "todo")) {
+  } else if (sent.status === "done") {
     cls = "bg-success-soft text-success";
-    body = <><Zap className="size-3" /> {id} · Fixed{t?.startedAt && t.finishedAt ? ` in ${span(Date.parse(t.finishedAt) - Date.parse(t.startedAt), true)}` : ""} · verifying next audit</>;
+    body = <><Zap className="size-3" /> {id} · Fixed{t?.lastRunMs != null ? ` in ${span(t.lastRunMs, true)}` : ""} · verifying next audit</>;
+  } else if (sent.status === "in_progress") {
+    cls = "bg-brand-soft text-brand";
+    body = <><Bot className="size-3" /> {id} · With the agent · <Elapsed from={t?.sentAt ?? null} /></>;
   } else {
     cls = "bg-info-soft text-info";
     body = <><Clock className="size-3" /> {id} · {t?.queued ? "Agent starting" : "Queued"} · <Elapsed from={t?.sentAt ?? null} /></>;
@@ -166,7 +171,7 @@ function Journey({ sent, t, log }: { sent: PcSent; t?: Timing; log?: string[] })
   );
 }
 
-function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprove }: {
+function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprove, onAnswer }: {
   i: WpIssue;
   sent?: PcSent;
   timing?: Timing;
@@ -175,7 +180,18 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
   selected: boolean;
   onSelect: (v: boolean) => void;
   onApprove: (v: boolean) => void;
+  onAnswer: (answer: "done" | "wont") => Promise<void>;
 }) {
+  const [answering, setAnswering] = useState<"done" | "wont" | null>(null);
+  const needsPerson = Boolean(sent && !sent.closedAt && (sent.status === "in_review" || sent.status === "blocked"));
+  const answer = async (a: "done" | "wont") => {
+    setAnswering(a);
+    try {
+      await onAnswer(a);
+    } finally {
+      setAnswering(null);
+    }
+  };
   const [open, setOpen] = useState(false);
   const live = sent && !sent.closedAt;
   const sendable = !live && (!i.requiresApproval || approved);
@@ -194,10 +210,21 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
             <Trash2 className="size-3" /> {approved ? "Deletion approved" : "Approve deletion"}
           </label>
         )}
+        {needsPerson && (
+          <span className="flex shrink-0 gap-1">
+            <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[0.7rem] text-success" disabled={answering !== null} onClick={() => void answer("done")} title="You made the change in WordPress. The next audit checks it.">
+              {answering === "done" ? <Loader2 className="size-3 animate-spin" /> : <CheckCircle2 className="size-3" />} Done
+            </Button>
+            <Button size="sm" variant="outline" className="h-6 px-2 text-[0.7rem] text-muted-foreground" disabled={answering !== null} onClick={() => void answer("wont")}>
+              {answering === "wont" ? <Loader2 className="size-3 animate-spin" /> : null} Won&apos;t do
+            </Button>
+          </span>
+        )}
         {sent && <LiveChip sent={sent} t={timing} />}
       </div>
       {open && (
         <div className="space-y-3 border-t bg-muted/20 px-4 py-3 pl-14">
+          {needsPerson && <p className="rounded-md border border-warning/30 bg-warning-soft/50 p-2 text-sm text-warning-ink">The agent cannot do this one. Make the change in WordPress (<b>Edit in WordPress</b> below), then press <b>Done</b>. The next audit checks it; if the problem is still there, it comes back. Press <b>Won&apos;t do</b> to close it.</p>}
           {sent && <Journey sent={sent} t={timing} log={log} />}
           <p className="text-sm"><b>Do this:</b> {i.todo}</p>
           <FixLine fix={i.fix} />
@@ -220,6 +247,10 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [busy, setBusy] = useState<"audit" | "send" | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [tab, setTab] = useState("fix");
+  useEffect(() => {
+    if (window.location.hash === "#history") setTab("history");
+  }, []);
 
   const issues = useMemo(() => [...(data?.audit?.issues ?? [])].sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.check.localeCompare(b.check)), [data]);
   const byCheck = useMemo(() => {
@@ -239,6 +270,15 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
   if (!data) return <LoadingSkeleton variant="panel" />;
   const { site, audit, approvals, paperclip, checks } = data;
   const logFor = (key: string) => paperclip.agents.find((a) => a.issueKey === key)?.log;
+  const answerCard = async (key: string, a: "done" | "wont") => {
+    try {
+      await api.wpAnswer(id, key, a);
+      toast.success(a === "done" ? "Marked done. The agent closes it; the next audit checks the change." : "Closed as won't do.");
+      setTimeout(reload, 1500);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not answer");
+    }
+  };
   const toggleAutoFix = async (v: boolean) => {
     try {
       const r = await api.wpUpdate(id, { autoFix: v });
@@ -275,6 +315,10 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
     try {
       const r = await api.wpApprove(id, keys, v);
       setData({ ...data, approvals: r.approvals });
+      if (r.sent) {
+        toast.success(`Approved and sent to Paperclip. Watch it being fixed here.`);
+        reload();
+      } else if (r.sendError) toast.warning(`Approved, but not sent: ${r.sendError}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save approval");
     }
@@ -382,6 +426,12 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
             </div>
           )}
 
+          <Tabs value={tab} onValueChange={(v) => { setTab(v); window.history.replaceState(null, "", v === "history" ? "#history" : window.location.pathname); }}>
+            <TabsList>
+              <TabsTrigger value="fix">What needs fixing ({issues.length})</TabsTrigger>
+              <TabsTrigger value="history">Fix history ({Object.keys(sent).length})</TabsTrigger>
+            </TabsList>
+            <TabsContent value="fix" className="mt-4">
           <SectionCard
             title="What needs fixing"
             description={`Checked ${formatDate(audit.at)}. Click an issue to see the exact fix. Ticked issues are sent to Paperclip.`}
@@ -410,11 +460,17 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
                     selected={selection.has(i.key)}
                     onSelect={(v) => select(i.key, v)}
                     onApprove={(v) => approve([i.key], v)}
+                    onAnswer={(a) => answerCard(i.key, a)}
                   />
                 ))}
               </ul>
             )}
           </SectionCard>
+            </TabsContent>
+            <TabsContent value="history" className="mt-4">
+              <FixHistory siteId={id} />
+            </TabsContent>
+          </Tabs>
         </>
       )}
 

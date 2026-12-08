@@ -136,11 +136,14 @@ Application passwords and the Paperclip API key are never returned.
 | `GET /api/wordpress` | `{ sites: [{id, name, url, username, addedAt, lastAudit{at, issues, byTier, counts, connector, yoast} \| null, approvals, autoFix, nextAuditAt}] }` |
 | `GET /api/wordpress/live` | Live view: `{ now, auditing[{siteId, startedAt}], paperclip{configured, reachable}, agents[{id, name, role, status, current{runId, issue, issueKey, siteId, startedAt, log[]} \| null, last, runsToday}], issues[{siteId, key, identifier, sentAt, closedAt, startedAt, finishedAt, working, queued, runs}], sites[{id, name, url, autoFix, auditingSince, lastAuditAt, nextAuditAt, open, sent, working, verified}], activity[] }` |
 | `PATCH /api/wordpress/sites/{id}` | `{ autoFix?, name? }`: change a blog's settings. |
+| `GET /api/wordpress/sites/{id}/history` | Fix history: `{ entries: [{key, identifier, url, issue{check, title, tier, objectType, objectTitle, url, editUrl, todo, action}, role, status, state, sentAt, fixedAt, summary, agent, lastRunMs, verifiedAt, reopenedAt, review{at, verdict, note} \| null}] }`. `state` is verified, fixed, reopened, needs_person, wont_do, in_progress or queued. |
+| `POST /api/wordpress/sites/{id}/history` | `{ key, verdict: "ok" \| "wrong", note? }`: an admin's check of a fix. `wrong` reopens the Paperclip issue with the note; the agent then hands it to a person. |
+| `POST /api/wordpress/sites/{id}/answer` | `{ key, answer: "done" \| "wont" }`: answer an agent's "needs a person" card (same as Done / Won't do in Paperclip). 409 when no card is waiting. |
 | `POST /api/wordpress/sites` | `{ url, username, appPassword, name? }`. Tests the credentials, then saves (`201 {site, info}`). 401 for a wrong password, 409 if already connected. |
 | `GET /api/wordpress/sites/{id}` | `{ site, audit{at, counts, connector, yoast, notes, issues[]}, approvals, nextAuditAt, paperclip{configured, sent{key: {identifier, status, closedAt, url}}, timing{key: live issue}, agents[{name, role, issueKey, startedAt, log[]}]}, history, checks }` |
 | `DELETE /api/wordpress/sites/{id}` | Disconnect and forget the password (audits are kept) |
 | `POST /api/wordpress/sites/{id}/audit` | Audit now, verify/reopen Paperclip issues, and (with auto-fix on) send new ones: `{ at, issues, paperclip{verified[], reopened[]}, sent, sendError }` |
-| `POST /api/wordpress/sites/{id}/approvals` | `{ keys[], approved }`. Only deletion issues of the latest audit (422 otherwise). |
+| `POST /api/wordpress/sites/{id}/approvals` | `{ keys[], approved }`. Only deletion issues of the latest audit (422 otherwise). With auto-fix on, approved deletions are sent to Paperclip at once: `{ approvals, sent, sendError }`. |
 | `POST /api/wordpress/sites/{id}/paperclip` | `{ keys? }`. Creates Paperclip issues: `{ created[{key, identifier, role}], skipped[{key, reason}] }`. Unapproved deletions and already-open issues are skipped. |
 | `GET /api/paperclip/settings` | `{ url, companyId, agents{Content, Media, Technical}, hasApiKey }` |
 | `PUT /api/paperclip/settings` | `{ url?, companyId?, agents?, apiKey? }` (`apiKey: null` removes it) |

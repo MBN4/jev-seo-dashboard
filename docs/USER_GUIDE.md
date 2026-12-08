@@ -176,15 +176,25 @@ The first day shows only what is open. Comparisons start from the second report.
 
 1. Go to **Blogs → Connect a blog**. Enter the blog address, a WordPress username and an application password (from **Users → Profile → Application Passwords**). Connect each blog of a multisite separately.
 2. Press **Audit now**. Issues are listed by priority. Click one to see exactly what to change: the new meta description, the alt text, or the link to replace. You can copy them or open the post in WordPress.
-3. Deletions (unused images, sample content, empty categories) show **Approve deletion**. Nothing is deleted until you tick it.
+3. Deletions (unused images, sample content, empty categories) show **Approve deletion**. Nothing is deleted until you tick it. With Auto-fix on, ticking it sends the deletion to Paperclip straight away, and you can watch it being done.
 4. With **Auto-fix** on (the default), every audit sends new issues to Paperclip by itself; deletions still wait for your approval. With it off, tick the issues you want fixed and press **Send to Paperclip**. Each issue then shows its Paperclip number and a live status with time:
    - **Queued · 0 m 12 s**: sent, waiting for an agent; **Agent starting** means Paperclip has queued a run;
    - **Fixing · 8 s** (pulsing, ticking): an agent is working on it right now. The agent's name, timer and its live log appear above the list, and the issue's details show each step: found, sent, agent started, agent finished, verified;
    - **Fixed in 8.1 s · verifying next audit**: the agent finished; the next audit confirms it;
-   - **Needs a person**: the issue needs writing, for example a thin post. Open it in Paperclip, do the task in WordPress, then click **Done** on its card (or **Won't do**);
+   - **Needs a person**: the issue needs writing, for example a thin post. Make the change in WordPress, then press **Done** right on the issue in AuditPilot (or **Won't do**). The same buttons are on the agent's card in Paperclip;
    - **Won't do**: someone clicked Won't do;
    - **Verified fixed**: AuditPilot's next audit confirmed the fix.
 5. Blogs are re-audited every day (the page shows **Next audit in …**). Fixes that did not stick are reopened in Paperclip.
+
+### Fix history: check what the agents changed
+
+Open a blog and choose the **Fix history** tab. Every issue sent to Paperclip is listed, newest first, with:
+
+- **what changed**, in the agent's own words (for example the new meta description, or which image was deleted);
+- **when**: sent to Paperclip, fixed (and by which agent, and how long it took), and verified by the next audit;
+- **your check**: press **Looks right** after looking at the change, or **Not right** to reopen it. You can add a note saying what is wrong. A fix you mark *not right* goes to a person rather than back to the agent, because the agent would only repeat the same change.
+
+The filters show **To check** (fixed but not yet checked by you), **Checked**, and **Needs attention** (reopened, or waiting for a person). Issues that need a person also have **Done** / **Won't do** buttons here.
 
 ### The Overview command center
 

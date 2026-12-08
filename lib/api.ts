@@ -5,7 +5,8 @@ import type { SiteSize } from "@/lib/server/site-size";
 import type { monitorOverview } from "@/lib/server/monitor";
 import type { FixedIssue, IssueRecord, OpenIssue, Progress } from "@/lib/issue-progress";
 import type { WpAudit, WpSite } from "@/lib/server/wordpress";
-import type { LiveAgent, LiveIssue, SendResult, PaperclipSettings } from "@/lib/server/paperclip";
+import type { FixHistoryEntry, LiveAgent, LiveIssue, SendResult, PaperclipSettings } from "@/lib/server/paperclip";
+export type { FixHistoryEntry };
 import type { BlogActivity } from "@/lib/server/blog-pipeline";
 import type { WP_CHECKS } from "@/lib/wp-checks";
 import type { GscAlert, MetricRow, SitemapInfo, kpis as gscKpis, opportunities as gscOpportunities, indexing as gscIndexing } from "@/lib/gsc-insights";
@@ -198,12 +199,15 @@ export const api = {
   wpSites: () => request<{ sites: WpSiteRow[] }>(`/api/wordpress`),
   wpSite: (id: string) => request<WpSiteView>(`/api/wordpress/sites/${enc(id)}`),
   wpAdd: (body: { name?: string; url: string; username: string; appPassword: string }) => request<{ site: WpSite }>(`/api/wordpress/sites`, { method: "POST", body: JSON.stringify(body) }),
+  wpHistory: (id: string) => request<{ entries: FixHistoryEntry[] }>(`/api/wordpress/sites/${enc(id)}/history`),
+  wpReview: (id: string, key: string, verdict: "ok" | "wrong", note?: string) => request<{ review: FixHistoryEntry["review"] }>(`/api/wordpress/sites/${enc(id)}/history`, { method: "POST", body: JSON.stringify({ key, verdict, note }) }),
+  wpAnswer: (id: string, key: string, answer: "done" | "wont") => request<{ answered: string }>(`/api/wordpress/sites/${enc(id)}/answer`, { method: "POST", body: JSON.stringify({ key, answer }) }),
   wpLive: () => request<WpLive>(`/api/wordpress/live`),
   wpUpdate: (id: string, body: { autoFix?: boolean; name?: string }) => request<{ site: WpSite & { autoFix: boolean } }>(`/api/wordpress/sites/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
   setSiteAudits: (siteAudits: boolean) => request<{ keepAuditDays: number | null; siteAudits: boolean }>(`/api/monitor/settings`, { method: "PATCH", body: JSON.stringify({ siteAudits }) }),
   wpRemove: (id: string) => request<{ removed: boolean }>(`/api/wordpress/sites/${enc(id)}`, { method: "DELETE" }),
   wpAudit: (id: string) => request<{ at: string; issues: number; paperclip: { verified: string[]; reopened: string[] }; sent: number; sendError: string | null }>(`/api/wordpress/sites/${enc(id)}/audit`, { method: "POST" }),
-  wpApprove: (id: string, keys: string[], approved: boolean) => request<{ approvals: Record<string, { approvedAt: string }> }>(`/api/wordpress/sites/${enc(id)}/approvals`, { method: "POST", body: JSON.stringify({ keys, approved }) }),
+  wpApprove: (id: string, keys: string[], approved: boolean) => request<{ approvals: Record<string, { approvedAt: string }>; sent: number; sendError: string | null }>(`/api/wordpress/sites/${enc(id)}/approvals`, { method: "POST", body: JSON.stringify({ keys, approved }) }),
   wpSend: (id: string, keys?: string[]) => request<SendResult>(`/api/wordpress/sites/${enc(id)}/paperclip`, { method: "POST", body: JSON.stringify(keys ? { keys } : {}) }),
   pcSettings: () => request<PcSettings>(`/api/paperclip/settings`),
   pcSave: (body: { url?: string; companyId?: string | null; agents?: Record<string, string>; apiKey?: string | null }) => request<PcSettings>(`/api/paperclip/settings`, { method: "PUT", body: JSON.stringify(body) }),

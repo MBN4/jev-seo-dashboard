@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { dataDir, ensureDir } from "./config";
 import { writeAtomic } from "./state";
-import { approvalsFor, getWpSite, latestWpAudit, type WpAudit } from "./wordpress";
-import type { WpIssue } from "@/lib/wp-checks";
+import { approvalsFor, findWpIssue, getWpSite, latestWpAudit, type WpAudit } from "./wordpress";
+import { WP_CHECKS, type WpIssue } from "@/lib/wp-checks";
 
 /**
  * Paperclip (https://github.com/paperclipai/paperclip): turn blog issues into Paperclip issues
@@ -31,7 +31,27 @@ interface Sent {
   sentAt: string;
   closedAt?: string;
   reopenedAt?: string;
+  /** What the issue was, kept so the fix history still reads well after the issue is gone. */
+  issue?: IssueSnapshot;
+  /** The agent's own report of what it changed (its ✅ comment), cached once seen. */
+  summary?: { text: string; at: string; agentId: string | null };
+  /** An admin looked at the fix in AuditPilot. */
+  review?: { at: string; verdict: "ok" | "wrong"; note?: string };
 }
+
+export interface IssueSnapshot {
+  check: string;
+  title: string;
+  tier: string;
+  objectType: string;
+  objectTitle: string;
+  url: string;
+  editUrl: string | null;
+  todo: string;
+  action: string;
+}
+
+const snapshot = (i: WpIssue): IssueSnapshot => ({ check: i.check, title: i.title, tier: i.tier, objectType: i.object.type, objectTitle: i.object.title, url: i.object.url, editUrl: i.object.editUrl, todo: i.todo, action: i.fix.action });
 
 interface Store {
   settings: PaperclipSettings;
@@ -190,7 +210,7 @@ export async function sendToPaperclip(siteId: string, keys: string[] | null, dep
         assigneeAgentId: agentId,
       }),
     }, deps);
-    store.sent[id] = { paperclipId: created.id, identifier: created.identifier, siteId, sentAt: new Date().toISOString() };
+    store.sent[id] = { paperclipId: created.id, identifier: created.identifier, siteId, sentAt: new Date().toISOString(), issue: snapshot(issue) };
     write(store);
     out.created.push({ key: issue.key, identifier: created.identifier, role });
   }
@@ -287,6 +307,8 @@ export interface LiveIssue {
   working: boolean;
   /** Paperclip's status of the issue (todo, in_progress, in_review, blocked, done, cancelled), when known. */
   status: string | null;
+  /** How long the most recent finished run on it took (ms). */
+  lastRunMs: number | null;
   /** A run for it is waiting in Paperclip's queue. */
   queued: boolean;
   runs: number;
@@ -328,7 +350,8 @@ export async function paperclipLive(deps: PcDeps = {}): Promise<{ configured: bo
       const mine = runs.filter((r) => r.issueId === s.paperclipId);
       const started = mine.map((r) => r.startedAt ?? r.createdAt).filter(Boolean).sort() as string[];
       const finished = mine.map((r) => r.finishedAt).filter(Boolean).sort() as string[];
-      return { siteId: s.siteId, key: s.key, identifier: s.identifier, status: statuses.get(s.paperclipId) ?? null, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), runs: mine.length };
+      const lastDone = mine.filter((r) => r.startedAt && r.finishedAt).sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)))[0];
+      return { siteId: s.siteId, key: s.key, identifier: s.identifier, status: statuses.get(s.paperclipId) ?? null, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, lastRunMs: lastDone ? Date.parse(lastDone.finishedAt!) - Date.parse(lastDone.startedAt!) : null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), runs: mine.length };
     });
   if (!companyId) return { configured: false, reachable: false, agents: [], issues: baseIssues([]) };
   let agents: Array<{ id: string; name: string; status: string }>;
@@ -375,4 +398,140 @@ export async function paperclipLive(deps: PcDeps = {}): Promise<{ configured: bo
   live.sort((x, y) => (x.role ? ROLES.indexOf(x.role) : 9) - (y.role ? ROLES.indexOf(y.role) : 9));
   const statuses = new Map((Array.isArray(pcIssues) ? pcIssues : []).map((i) => [i.id, i.status]));
   return { configured: true, reachable: true, agents: live, issues: baseIssues(runs, statuses) };
+}
+
+/* ------------------------------------------------------------------ answers, history, review ------------------------------------------------------------------ */
+
+function sentFor(siteId: string, key: string) {
+  const store = read();
+  const s = store.sent[`${siteId}|${key}`];
+  if (!s) throw new PaperclipError(404, "This issue was not sent to Paperclip.");
+  return { store, s };
+}
+
+/**
+ * Answer an agent's "needs a person" card from AuditPilot: "done" accepts it (the agent closes the
+ * issue as done), "wont" rejects it (closed as won't do). Same as clicking the buttons in Paperclip.
+ */
+export async function answerHandBack(siteId: string, key: string, answer: "done" | "wont", deps: PcDeps = {}) {
+  const { s } = sentFor(siteId, key);
+  const raw = await pc<unknown>(`/api/issues/${s.paperclipId}/interactions`, {}, deps);
+  const list = (Array.isArray(raw) ? raw : ((raw as { items?: unknown[] })?.items ?? [])) as Array<{ id: string; status: string; createdAt?: string }>;
+  const pending = list.filter((x) => x.status === "pending").sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))[0];
+  if (!pending) throw new PaperclipError(409, "There is no question waiting on this issue in Paperclip.");
+  await pc(`/api/issues/${s.paperclipId}/interactions/${pending.id}/${answer === "done" ? "accept" : "reject"}`, { method: "POST", body: "{}" }, deps);
+  return { answered: answer };
+}
+
+export interface FixHistoryEntry {
+  key: string;
+  identifier: string | null;
+  url: string;
+  issue: IssueSnapshot | null;
+  role: Role | null;
+  status: string | null;
+  sentAt: string;
+  /** When the agent reported its change, and what it said. */
+  fixedAt: string | null;
+  summary: string | null;
+  agent: string | null;
+  lastRunMs: number | null;
+  verifiedAt: string | null;
+  reopenedAt: string | null;
+  review: Sent["review"] | null;
+  /** Where the issue stands, in one word. */
+  state: "verified" | "fixed" | "reopened" | "needs_person" | "wont_do" | "in_progress" | "queued";
+}
+
+/** Every issue sent to Paperclip for a blog, with what the agent changed, when, and whether it held. */
+export async function fixHistory(siteId: string, deps: PcDeps = {}): Promise<FixHistoryEntry[]> {
+  const store = read();
+  const { companyId, url } = store.settings;
+  const entries = Object.entries(store.sent).filter(([, s]) => s.siteId === siteId);
+  let statuses = new Map<string, string>();
+  let agents = new Map<string, string>();
+  let live: LiveIssue[] = [];
+  if (companyId) {
+    const [iss, ags, lv] = await Promise.all([
+      pc<Array<{ id: string; status: string }>>(`/api/companies/${companyId}/issues`, {}, deps).catch(() => []),
+      pc<Array<{ id: string; name: string }>>(`/api/companies/${companyId}/agents`, {}, deps).catch(() => []),
+      paperclipLive(deps).catch(() => null),
+    ]);
+    statuses = new Map((Array.isArray(iss) ? iss : []).map((i) => [i.id, i.status]));
+    agents = new Map((Array.isArray(ags) ? ags : []).map((a) => [a.id, a.name]));
+    live = lv?.issues ?? [];
+  }
+  let changed = false;
+  const out: FixHistoryEntry[] = [];
+  for (const [id, s] of entries) {
+    const key = id.split("|").slice(1).join("|");
+    const status = statuses.get(s.paperclipId) ?? null;
+    if (!s.issue) {
+      const found = findWpIssue(siteId, key);
+      if (found) {
+        s.issue = snapshot(found);
+        changed = true;
+      }
+    }
+    // The agent's ✅ report: fetch once the issue is done (or verified), then keep it
+    if (!s.summary && companyId && (status === "done" || s.closedAt)) {
+      try {
+        const raw = await pc<unknown>(`/api/issues/${s.paperclipId}/comments`, {}, deps);
+        const list = (Array.isArray(raw) ? raw : ((raw as { items?: unknown[] })?.items ?? [])) as Array<{ body?: string; authorAgentId?: string | null; createdAt?: string }>;
+        const c = list.filter((x) => x.authorAgentId && x.body?.startsWith("✅")).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+        if (c) {
+          const byPerson = /^✅ A person marked this done/.test(c.body!);
+          s.summary = byPerson
+            ? { text: "A person made the change and marked it done.", at: c.createdAt ?? "", agentId: null }
+            : { text: c.body!.replace(/^✅\s*/, "").replace(/\n\nAuditPilot will confirm[\s\S]*$/, "").trim(), at: c.createdAt ?? "", agentId: c.authorAgentId ?? null };
+          changed = true;
+        }
+      } catch {
+        /* Paperclip offline: try again next time */
+      }
+    }
+    const lv = live.find((i) => i.siteId === siteId && i.key === key);
+    const state: FixHistoryEntry["state"] = s.closedAt
+      ? "verified"
+      : s.reopenedAt && status !== "done" && status !== "in_review" && status !== "blocked"
+        ? "reopened"
+        : status === "in_review" || status === "blocked"
+          ? "needs_person"
+          : status === "cancelled"
+            ? "wont_do"
+            : status === "done"
+              ? "fixed"
+              : status === "in_progress" || lv?.working
+                ? "in_progress"
+                : "queued";
+    out.push({
+      key, identifier: s.identifier, url: `${url}/issues/${s.identifier ?? s.paperclipId}`, issue: s.issue ?? null,
+      role: s.issue ? roleFor({ owner: WP_CHECKS[s.issue.check]?.owner ?? "Content", check: s.issue.check }) : null,
+      status, sentAt: s.sentAt, fixedAt: s.summary?.at || null, summary: s.summary?.text ?? null,
+      agent: s.summary?.agentId ? agents.get(s.summary.agentId) ?? null : null, lastRunMs: lv?.lastRunMs ?? null,
+      verifiedAt: s.closedAt ?? null, reopenedAt: s.reopenedAt ?? null, review: s.review ?? null, state,
+    });
+  }
+  if (changed) write(store);
+  const when = (e: FixHistoryEntry) => e.verifiedAt ?? e.fixedAt ?? e.sentAt;
+  return out.sort((a, b) => when(b).localeCompare(when(a)));
+}
+
+/**
+ * An admin's check of a fix. "ok" just records it. "wrong" records it and reopens the issue in
+ * Paperclip with the admin's note, so the agent (or a person) looks again.
+ */
+export async function reviewFix(siteId: string, key: string, verdict: "ok" | "wrong", note: string | undefined, deps: PcDeps = {}) {
+  const { store, s } = sentFor(siteId, key);
+  const at = new Date().toISOString();
+  if (verdict === "wrong") {
+    const text = `↩️ Reopened by an admin in AuditPilot: the fix is not right.${note ? `\n\n${note}` : ""}`;
+    await pc(`/api/issues/${s.paperclipId}`, { method: "PATCH", body: JSON.stringify({ reopen: true, status: "todo", comment: text }) }, deps);
+    delete s.closedAt;
+    delete s.summary;
+    s.reopenedAt = at;
+  }
+  s.review = { at, verdict, ...(note ? { note: note.slice(0, 1000) } : {}) };
+  write(store);
+  return s.review;
 }

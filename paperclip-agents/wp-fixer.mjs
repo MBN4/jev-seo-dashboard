@@ -102,7 +102,7 @@ async function settleHandBack(item) {
   if (outcome !== "accepted" && outcome !== "rejected") return false;
   // An answer given before AuditPilot reopened the issue no longer counts: ask again.
   const comments = await pc(`/api/issues/${item.id}/comments`).catch(() => []);
-  const reopenedAt = Math.max(0, ...(Array.isArray(comments) ? comments : []).filter((c) => String(c.body || "").startsWith("⚠️ AuditPilot still finds")).map((c) => Date.parse(c.createdAt)));
+  const reopenedAt = Math.max(0, ...(Array.isArray(comments) ? comments : []).filter((c) => /^(⚠️ AuditPilot still finds|↩️ Reopened by an admin)/.test(String(c.body || ""))).map((c) => Date.parse(c.createdAt)));
   if (Date.parse(card.resolvedAt || card.updatedAt) < reopenedAt) return false;
   const accepted = outcome === "accepted";
   const by = accepted ? "✅ A person marked this done. AuditPilot will confirm it on its next audit of the blog." : "➖ A person chose not to do this.";
@@ -228,6 +228,17 @@ async function main() {
     }
     if (!ACTIONS[ROLE]?.includes(fix.action)) {
       await handBack(item.id, `⛔ The ${ROLE} role does not perform “${fix.action}”. Reassign to the right role.`);
+      continue;
+    }
+    // An admin said the last fix was not right: doing the same change again would not help, so ask a person.
+    const comments = await pc(`/api/issues/${item.id}/comments`).catch(() => []);
+    const list = Array.isArray(comments) ? comments : [];
+    const lastAt = (re) => Math.max(0, ...list.filter((c) => re.test(String(c.body || ""))).map((c) => Date.parse(c.createdAt)));
+    const rejectedAt = lastAt(/^↩️ Reopened by an admin/);
+    if (rejectedAt && rejectedAt > lastAt(/^✅/) && rejectedAt > lastAt(/^✍️|^⚠️ Could not|^⛔/)) {
+      const note = list.filter((c) => String(c.body || "").startsWith("↩️ Reopened by an admin")).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+      await handBack(item.id, `✍️ An admin said the previous fix was not right, so this needs a person. Make the change in WordPress, then click Done.\n\n${String(note?.body || "").split("\n\n").slice(1).join("\n\n")}`.trim());
+      log(`${issue.identifier}: admin rejected the last fix; handed to a person`);
       continue;
     }
     if (fix.action === "manual") {

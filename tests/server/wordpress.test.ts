@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeSandbox } from "../helpers";
 import { draftMeta, normMeta, runWpChecks, type WpData, type WpPost } from "@/lib/wp-checks";
 import { addWpSite, approvalsFor, auditWpSite, latestWpAudit, listWpSites, setApprovals } from "@/lib/server/wordpress";
-import { logLines, paperclipLive, paperclipSettings, reconcileWithAudit, roleFor, savePaperclipSettings, sendToPaperclip } from "@/lib/server/paperclip";
+import { answerHandBack, fixHistory, reviewFix, logLines, paperclipLive, paperclipSettings, reconcileWithAudit, roleFor, savePaperclipSettings, sendToPaperclip } from "@/lib/server/paperclip";
 import { readActivity, runBlogAudit } from "@/lib/server/blog-pipeline";
 
 const SITE = "http://blog.test/clustox/";
@@ -239,6 +239,43 @@ describe("blog pipeline and live view", () => {
     expect(content.current).toMatchObject({ issue: "BLO-1", log: ["updating meta"] });
     expect(live.agents.find((a) => a.role === "Media")!.current).toBeNull();
     expect(live.issues.find((i) => i.identifier === "BLO-1")).toMatchObject({ working: true, startedAt: now });
+  });
+});
+
+describe("fix history, answers and admin review", () => {
+  it("lists what each agent changed, answers cards, and reopens on 'not right'", async () => {
+    const site = listWpSites()[0];
+    const key = "meta_missing:post:1";
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    const fetcher = (async (input: string | URL, init?: RequestInit) => {
+      const u = new URL(String(input));
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      calls.push({ method: init?.method ?? "GET", path: u.pathname, body });
+      const j = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+      if (u.pathname.endsWith("/co-1/issues")) return j([{ id: "iss-1", status: "done" }]);
+      if (u.pathname.endsWith("/co-1/agents")) return j([{ id: "a-content", name: "Content Fixer", status: "idle" }]);
+      if (u.pathname.endsWith("/heartbeat-runs")) return j([]);
+      if (u.pathname === "/api/issues/iss-1/comments") return j([{ body: "✅ Set the Yoast meta description of post 1 to: “x”\n\nAuditPilot will confirm this on its next audit of the blog.", authorAgentId: "a-content", createdAt: "2026-12-08T10:00:00.000Z" }]);
+      if (u.pathname === "/api/issues/iss-1/interactions") return j([{ id: "int-1", status: "pending", createdAt: "2026-12-08T10:00:00.000Z" }]);
+      return j({ ok: true });
+    }) as typeof fetch;
+
+    const h = await fixHistory(site.id, { fetcher });
+    const e = h.find((x) => x.key === key)!;
+    expect(e).toMatchObject({ state: "verified", agent: "Content Fixer", summary: "Set the Yoast meta description of post 1 to: “x”", fixedAt: "2026-12-08T10:00:00.000Z" });
+    expect(e.issue?.objectTitle).toBeTruthy();
+
+    await answerHandBack(site.id, key, "wont", { fetcher });
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/issues/iss-1/interactions/int-1/reject")).toBe(true);
+
+    expect((await reviewFix(site.id, key, "ok", undefined, { fetcher })).verdict).toBe("ok");
+    await reviewFix(site.id, key, "wrong", "Too vague", { fetcher });
+    const patch = calls.filter((c) => c.method === "PATCH" && c.path === "/api/issues/iss-1").at(-1)!;
+    expect(patch.body).toMatchObject({ reopen: true, status: "todo" });
+    expect(String((patch.body as { comment: string }).comment)).toMatch(/^↩️ Reopened by an admin[\s\S]*Too vague/);
+    const after = (await fixHistory(site.id, { fetcher })).find((x) => x.key === key)!;
+    expect(after.verifiedAt).toBeNull();
+    expect(after.review).toMatchObject({ verdict: "wrong", note: "Too vague" });
   });
 });
 

@@ -339,6 +339,26 @@ export function wpAuditHistory(siteId: string): Array<{ at: string; issues: numb
   });
 }
 
+/** The issue with this key as it was last seen in a stored audit (newest first), or null. */
+export function findWpIssue(siteId: string, key: string): (WpAudit["issues"][number] & { seenAt: string }) | null {
+  let files: string[] = [];
+  try {
+    files = fs.readdirSync(auditDir(siteId)).filter((f) => f !== "latest.json" && f.endsWith(".json")).sort().reverse();
+  } catch {
+    return null;
+  }
+  for (const f of files) {
+    try {
+      const a = JSON.parse(fs.readFileSync(path.join(auditDir(siteId), f), "utf8")) as WpAudit;
+      const i = a.issues.find((x) => x.key === key);
+      if (i) return { ...i, seenAt: a.at };
+    } catch {
+      /* skip unreadable file */
+    }
+  }
+  return null;
+}
+
 // ------------------------------------------------------------------ approvals (deletions)
 
 export function approvalsFor(siteId: string): Record<string, { approvedAt: string }> {
