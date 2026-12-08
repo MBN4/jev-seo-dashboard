@@ -4,7 +4,29 @@ import type { ExtraResult } from "@/lib/server/extra-checks";
 import type { SiteSize } from "@/lib/server/site-size";
 import type { monitorOverview } from "@/lib/server/monitor";
 import type { FixedIssue, IssueRecord, OpenIssue, Progress } from "@/lib/issue-progress";
+import type { WpAudit, WpSite } from "@/lib/server/wordpress";
+import type { SendResult, PaperclipSettings } from "@/lib/server/paperclip";
+import type { WP_CHECKS } from "@/lib/wp-checks";
 import type { GscAlert, MetricRow, SitemapInfo, kpis as gscKpis, opportunities as gscOpportunities, indexing as gscIndexing } from "@/lib/gsc-insights";
+
+export interface WpSiteRow extends WpSite {
+  lastAudit: { at: string; issues: number; byTier: Record<string, number>; counts: WpAudit["counts"]; connector: boolean; yoast: boolean } | null;
+  approvals: number;
+}
+export interface PcSent { identifier: string | null; paperclipId: string; status: string; closedAt?: string; url: string }
+export interface WpSiteView {
+  site: WpSite;
+  audit: WpAudit | null;
+  approvals: Record<string, { approvedAt: string }>;
+  paperclip: { configured: boolean; sent: Record<string, PcSent> };
+  history: Array<{ at: string; issues: number; byTier: Record<string, number> }>;
+  checks: typeof WP_CHECKS;
+}
+export type PcSettings = PaperclipSettings & { hasApiKey: boolean };
+export interface PcDirectory {
+  companies: Array<{ id: string; name: string; prefix: string }>;
+  agents: Array<{ id: string; name: string; role: string; title: string | null; status: string; adapter: string }>;
+}
 
 export type MonitorData = ReturnType<typeof monitorOverview>;
 export type MonitorSite = MonitorData["sites"][number];
@@ -155,6 +177,16 @@ export const api = {
   gscRemoveKey: () => request<GscConnection>(`/api/gsc/credentials`, { method: "DELETE" }),
   gscTest: () => request<GscTest>(`/api/gsc/test`, { method: "POST" }),
   gscSync: (domain?: string) => request<{ ok: boolean; error?: string; started?: boolean; newAlerts?: GscAlert[] }>(`/api/gsc/sync`, { method: "POST", body: JSON.stringify(domain ? { domain } : {}) }),
+  wpSites: () => request<{ sites: WpSiteRow[] }>(`/api/wordpress`),
+  wpSite: (id: string) => request<WpSiteView>(`/api/wordpress/sites/${enc(id)}`),
+  wpAdd: (body: { name?: string; url: string; username: string; appPassword: string }) => request<{ site: WpSite }>(`/api/wordpress/sites`, { method: "POST", body: JSON.stringify(body) }),
+  wpRemove: (id: string) => request<{ removed: boolean }>(`/api/wordpress/sites/${enc(id)}`, { method: "DELETE" }),
+  wpAudit: (id: string) => request<{ at: string; issues: number; paperclip: { verified: string[]; reopened: string[] } }>(`/api/wordpress/sites/${enc(id)}/audit`, { method: "POST" }),
+  wpApprove: (id: string, keys: string[], approved: boolean) => request<{ approvals: Record<string, { approvedAt: string }> }>(`/api/wordpress/sites/${enc(id)}/approvals`, { method: "POST", body: JSON.stringify({ keys, approved }) }),
+  wpSend: (id: string, keys?: string[]) => request<SendResult>(`/api/wordpress/sites/${enc(id)}/paperclip`, { method: "POST", body: JSON.stringify(keys ? { keys } : {}) }),
+  pcSettings: () => request<PcSettings>(`/api/paperclip/settings`),
+  pcSave: (body: { url?: string; companyId?: string | null; agents?: Record<string, string>; apiKey?: string | null }) => request<PcSettings>(`/api/paperclip/settings`, { method: "PUT", body: JSON.stringify(body) }),
+  pcDirectory: () => request<PcDirectory>(`/api/paperclip/directory`),
   health: () => request<{ status: string; engineFound: boolean; running: Array<{ id: string; domain: string; startedAt: string | null }> }>(`/api/system/health`),
   diagnostics: (refresh = false) => request<Diagnostics>(`/api/system/diagnostics${refresh ? "?refresh=1" : ""}`),
 };

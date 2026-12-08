@@ -4,7 +4,7 @@
  * Ignore = information only, Manual = quarterly manual review.
  */
 export type Tier = "P0" | "P1" | "P2" | "Weekly" | "Ignore" | "Manual";
-export type Owner = "Dev" | "SEO" | "Content" | "Dev + Content" | "Content + SEO" | "SEO + Content";
+export type Owner = "Dev" | "SEO" | "Content" | "Media" | "Dev + Content" | "Content + SEO" | "SEO + Content";
 
 export const PRIORITIES: Record<string, { tier: Tier; owner: Owner }> = {
   robots_blocks_site: { tier: "P0", owner: "Dev" },

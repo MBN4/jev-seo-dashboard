@@ -170,6 +170,20 @@ Open **Progress** and pick a site. Each day's audit is a report:
 
 The first day shows only what is open. Comparisons start from the second report.
 
+## Blogs (WordPress)
+
+1. Go to **Blogs → Connect a blog**. Enter the blog address, a WordPress username and an application password (from **Users → Profile → Application Passwords**). Connect each blog of a multisite separately.
+2. Press **Audit now**. Issues are listed by priority. Click one to see exactly what to change: the new meta description, the alt text, or the link to replace. You can copy them or open the post in WordPress.
+3. Deletions (unused images, sample content, empty categories) show **Approve deletion**. Nothing is deleted until you tick it.
+4. Tick the issues you want fixed and press **Send to Paperclip**. Each issue then shows its Paperclip number and status:
+   - **Agent working**: an agent has picked the issue up and is working on it;
+   - **Agent says fixed**: the agent reports the fix is done;
+   - **Needs a person**: the issue needs writing, for example a thin post;
+   - **Verified fixed**: AuditPilot's next audit confirmed the fix.
+5. Blogs are re-audited every day. Fixes that did not stick are reopened in Paperclip.
+
+See [WORDPRESS.md](WORDPRESS.md) for setup.
+
 ## Fixing an issue
 
 Open any issue, in the Google Checklist, Technical SEO, Recommendations or Progress:

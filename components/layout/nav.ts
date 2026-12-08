@@ -1,4 +1,4 @@
-import { Radar, TrendingUp, CheckCheck, BadgeCheck, BarChart3, Bot, Table2, ClipboardList, FileText, Gauge, History, LayoutDashboard, ListChecks, PlusCircle, SearchCheck, Settings, Wrench } from "lucide-react";
+import { Newspaper, Radar, TrendingUp, CheckCheck, BadgeCheck, BarChart3, Bot, Table2, ClipboardList, FileText, Gauge, History, LayoutDashboard, ListChecks, PlusCircle, SearchCheck, Settings, Wrench } from "lucide-react";
 
 export type AuditTab = "overview" | "checklist" | "explorer" | "technical" | "extra" | "pages" | "ai" | "performance" | "recommendations" | "reports";
 
@@ -19,6 +19,7 @@ export const NAV: NavItem[] = [
   { label: "Monitoring", icon: Radar, href: "/monitoring" },
   { label: "Progress", icon: CheckCheck, href: "/progress" },
   { label: "Search Console", icon: TrendingUp, href: "/search-console" },
+  { label: "Blogs", icon: Newspaper, href: "/blogs" },
   { label: "Google Checklist", icon: BadgeCheck, tab: "checklist", fallback: "/google-checklist" },
   { label: "Site Explorer", icon: Table2, tab: "explorer", fallback: "/site-explorer" },
   { label: "Technical SEO", icon: Wrench, tab: "technical", fallback: "/technical" },

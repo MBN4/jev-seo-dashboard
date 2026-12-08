@@ -128,6 +128,19 @@ Each daily sync makes about 30 Search Analytics requests and up to 50 URL Inspec
 
 The sync stores `data/gsc/<domain>.json`. `lib/gsc-insights.ts` derives totals, opportunities, the indexing summary and alerts from that file. The alert IDs are stable, so monitoring reports each problem once.
 
+## WordPress blogs and Paperclip
+
+- **Checks.** `lib/wp-checks.ts` holds the checks. It is pure: it takes posts, images, terms and link statuses and returns issues, each with an exact `fix`.
+- **Reading the blog.** `lib/server/wordpress.ts` reads each blog through the REST API with an application password (Basic auth). It never follows redirects, and every request stays under the blog's own URL, with SSRF-guarded addresses.
+  - The connector plugin (`wordpress-plugin/auditpilot-connector`) registers the Yoast meta keys for REST and reports image usage.
+- **Storage.**
+  - Connections: `data/wordpress/sites.json`.
+  - Passwords: `data/wordpress/secrets.json`, mode 600.
+  - Audits: `data/wordpress/audits/<id>/`.
+- **Paperclip.** `lib/server/paperclip.ts` creates one Paperclip issue per AuditPilot issue, assigned to the role's agent. Assigning the issue wakes the agent. After each audit, `reconcileWithAudit` closes the issues whose problem is gone and reopens the ones still present.
+- **Scheduler.** It audits one due blog per pass, once a day.
+- **Fixer agent.** `paperclip-agents/wp-fixer.mjs` is a Paperclip process agent. It reads its inbox, applies the `auditpilot-fix` block through the WordPress REST API, and reports back. Writing tasks are set to blocked, owned by the board.
+
 ## Progress history
 
 On each scheduler pass, a new completed audit of a monitored site is turned into a daily record (`lib/server/history.ts`). Audits already on disk are backfilled one per pass. If two audits finish on the same day, the later one is kept and the earlier is remembered as superseded, so it is never reloaded.

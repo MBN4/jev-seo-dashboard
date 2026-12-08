@@ -47,3 +47,6 @@ secrets.env
 .env*
 !.env.example
 /e2e/out-*
+
+# Test WordPress downloads and generated password
+test-env/wordpress/cache/

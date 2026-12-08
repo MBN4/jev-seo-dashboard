@@ -1,0 +1,46 @@
+# Throwaway WordPress multisite for testing AuditPilot's WordPress checks and the Paperclip flow.
+# Started and seeded by ./setup.sh. Nothing here talks to your real sites.
+name: auditpilot-wp-test
+services:
+  db:
+    image: mirror.gcr.io/library/mariadb:11
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wordpress
+      MARIADB_ROOT_PASSWORD: root
+    volumes: [db:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 40
+  wordpress:
+    image: mirror.gcr.io/library/wordpress:7-php8.3-apache
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["127.0.0.1:8088:80"]
+    environment: &wpenv
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress
+      WORDPRESS_DB_NAME: wordpress
+      # "local" lets application passwords work over plain http on this test site only.
+      WORDPRESS_CONFIG_EXTRA: |
+        define('WP_ENVIRONMENT_TYPE', 'local');
+        define('WP_ALLOW_MULTISITE', true);
+        if (file_exists('/var/www/html/wp-multisite.php')) require '/var/www/html/wp-multisite.php';
+    volumes:
+      - wp:/var/www/html
+      - ../../wordpress-plugin/auditpilot-connector:/var/www/html/wp-content/plugins/auditpilot-connector:ro
+  cli:
+    image: wordpress:cli-php8.3
+    depends_on: [wordpress]
+    user: "33:33"
+    environment: *wpenv
+    volumes:
+      - wp:/var/www/html
+      - ../../wordpress-plugin/auditpilot-connector:/var/www/html/wp-content/plugins/auditpilot-connector:ro
+      - ./:/seed:ro
+    entrypoint: ["sleep", "infinity"]
+volumes:
+  db: {}
+  wp: {}

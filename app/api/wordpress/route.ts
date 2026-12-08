@@ -1,0 +1,16 @@
+import { handle, json } from "@/lib/server/http";
+import { approvalsFor, latestWpAudit, listWpSites } from "@/lib/server/wordpress";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+/** GET /api/wordpress -> connected blogs with a summary of their latest audit. Never returns passwords. */
+export const GET = handle(async () => {
+  const sites = listWpSites().map((s) => {
+    const a = latestWpAudit(s.id);
+    const byTier: Record<string, number> = {};
+    for (const i of a?.issues ?? []) byTier[i.tier] = (byTier[i.tier] ?? 0) + 1;
+    return { ...s, lastAudit: a ? { at: a.at, issues: a.issues.length, byTier, counts: a.counts, connector: a.connector, yoast: a.yoast } : null, approvals: Object.keys(approvalsFor(s.id)).length };
+  });
+  return json({ sites });
+});

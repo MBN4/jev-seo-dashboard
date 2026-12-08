@@ -86,6 +86,14 @@ Connect Search Console once, in **Settings → Search Console**. AuditPilot then
 
 Google's API does not provide the Page indexing totals, Core Web Vitals, Links, Manual actions or Security issues reports, so those stay in Search Console itself. Traffic from other channels needs Google Analytics.
 
+## WordPress blogs and Paperclip
+
+The **Blogs** page audits WordPress blogs post by post through the REST API. It finds thin content, meta descriptions that are missing, too long, too short, duplicated or about something else, images without alt text, unused images, broken internal links, empty categories and leftover sample content.
+
+**Send to Paperclip** hands the issues to a [Paperclip](https://github.com/paperclipai/paperclip) team where each role (Content, Media, Technical) fixes its own kind of problem. Deletions are sent only after you approve them. Each daily re-audit closes the issues that are really fixed and reopens the ones that are not.
+
+Setup for the real blogs, the connector plugin and the local Docker test blog are in [docs/WORDPRESS.md](docs/WORDPRESS.md).
+
 ## Big sites
 
 The audit engine has no page limit of its own. AuditPilot sets one to keep memory use sensible, because a whole audit is loaded to build the reports and views.

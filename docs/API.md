@@ -127,6 +127,25 @@ All Search Console routes are read-only towards Google. The service account key 
 
 Monitoring events have `kind: "search"` for Search Console alerts. Each one carries `search: {id, priority, owner, title, detail, urls}`. `GET /api/audits/{id}/pages/detail` includes `search: {metrics, inspection, queries}` when the site is synced.
 
+## WordPress blogs and Paperclip
+
+Application passwords and the Paperclip API key are never returned.
+
+| Route | Description |
+| --- | --- |
+| `GET /api/wordpress` | `{ sites: [{id, name, url, username, addedAt, lastAudit{at, issues, byTier, counts, connector, yoast} \| null, approvals}] }` |
+| `POST /api/wordpress/sites` | `{ url, username, appPassword, name? }`. Tests the credentials, then saves (`201 {site, info}`). 401 for a wrong password, 409 if already connected. |
+| `GET /api/wordpress/sites/{id}` | `{ site, audit{at, counts, connector, yoast, notes, issues[]}, approvals, paperclip{configured, sent{key: {identifier, status, closedAt, url}}}, history, checks }` |
+| `DELETE /api/wordpress/sites/{id}` | Disconnect and forget the password (audits are kept) |
+| `POST /api/wordpress/sites/{id}/audit` | Audit now, then verify/reopen Paperclip issues: `{ at, issues, paperclip{verified[], reopened[]} }` |
+| `POST /api/wordpress/sites/{id}/approvals` | `{ keys[], approved }`. Only deletion issues of the latest audit (422 otherwise). |
+| `POST /api/wordpress/sites/{id}/paperclip` | `{ keys? }`. Creates Paperclip issues: `{ created[{key, identifier, role}], skipped[{key, reason}] }`. Unapproved deletions and already-open issues are skipped. |
+| `GET /api/paperclip/settings` | `{ url, companyId, agents{Content, Media, Technical}, hasApiKey }` |
+| `PUT /api/paperclip/settings` | `{ url?, companyId?, agents?, apiKey? }` (`apiKey: null` removes it) |
+| `GET /api/paperclip/directory` | Live from Paperclip: `{ companies[{id, name, prefix}], agents[{id, name, role, title, status, adapter}] }` |
+
+Each issue has `{key, check, title, tier, owner, object{type, id, title, url, editUrl}, found, todo, fix, requiresApproval, draft}`. `fix` is one of `set_meta_description`, `set_alt_text`, `delete_media`, `replace_link`, `delete_term`, `delete_post` or `manual`. The same `fix` is embedded in the Paperclip issue as an `auditpilot-fix` JSON block.
+
 ## Settings and system
 
 | Route | Description |

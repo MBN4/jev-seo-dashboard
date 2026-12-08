@@ -1,4 +1,6 @@
 import "server-only";
+import { auditWpSite, dueWpSite, markWpAttempt } from "./wordpress";
+import { reconcileWithAudit } from "./paperclip";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -423,6 +425,19 @@ export async function tick(deps: TickDeps = {}): Promise<{ started: string | nul
       if (due) {
         await syncSearchConsole(due.domain, { ...deps.gsc, now: deps.gsc?.now ?? now }).catch(() => undefined);
         out.synced = due.domain;
+      }
+    }
+
+    // WordPress blogs: one blog per pass, once a day; then verify/close its Paperclip issues
+    const blog = dueWpSite(now());
+    if (blog) {
+      markWpAttempt(blog.id, now());
+      try {
+        const audit = await auditWpSite(blog);
+        await reconcileWithAudit(audit).catch(() => undefined);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        await updateMonitor((m) => pushEvent(m, { domain: blog.name, url: blog.url, kind: "error", title: `Blog audit failed: ${msg}`, auditId: null, prevAuditId: null, score: null, grade: null, diff: null, change: null }));
       }
     }
 
