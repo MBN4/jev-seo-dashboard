@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PageHeader } from "@/components/common/page-header";
 import { SectionCard } from "@/components/common/section-card";
@@ -467,6 +468,7 @@ export default function MonitoringPage() {
         title="Site monitoring"
         description="Each site is audited automatically on its schedule (daily by default), with a quick check of its homepage and sitemaps every 3 hours in between. Every new audit is compared with the previous one, so you see what broke, what was fixed and what to do next."
       />
+      <SiteAuditsSwitch on={data.siteAudits} onChanged={reload} />
       {!data.enabled && (
         <p className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm">Monitoring is turned off on this server (AUDITPILOT_MONITOR=0). Remove that setting and restart to enable it.</p>
       )}
@@ -475,7 +477,7 @@ export default function MonitoringPage() {
         Scheduled audits run while AuditPilot is running. If it was closed when an audit was due, the audit starts within a minute of the next start. Your own audits always go first; scheduled ones wait their turn.
       </p>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className={cn("grid gap-4 transition-opacity md:grid-cols-2", !data.siteAudits && "opacity-60")}>
         {data.sites.map((s) => (
           <SiteCard key={s.domain} s={s} onChanged={reload} />
         ))}
@@ -516,6 +518,35 @@ export default function MonitoringPage() {
         )}
       </SectionCard>
       {drawer && <FindingDetailDrawer auditId={drawer.auditId} findingId={drawer.findingId} onClose={() => setDrawer(null)} />}
+    </div>
+  );
+}
+
+function SiteAuditsSwitch({ on, onChanged }: { on: boolean; onChanged: () => void }) {
+  const [saving, setSaving] = useState(false);
+  const flip = async (v: boolean) => {
+    setSaving(true);
+    try {
+      await api.setSiteAudits(v);
+      toast.success(v ? "Daily website audits are on." : "Daily website audits are off. Blogs are still audited every day.");
+      onChanged();
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not change the setting");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="flex items-start justify-between gap-4 rounded-xl border bg-card p-4">
+      <div className="min-w-0">
+        <p className="font-medium">Daily website audits</p>
+        <p className="text-sm text-muted-foreground">
+          {on
+            ? "The sites below are fully audited on their schedule."
+            : "Off: the sites below are not audited automatically (you can still start an audit yourself). Your WordPress blogs are audited every day either way."}
+        </p>
+      </div>
+      <Switch checked={on} disabled={saving} onCheckedChange={(v) => void flip(v)} aria-label="Daily website audits" />
     </div>
   );
 }

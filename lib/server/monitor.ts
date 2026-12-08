@@ -1,6 +1,6 @@
 import "server-only";
-import { auditWpSite, dueWpSite, markWpAttempt } from "./wordpress";
-import { reconcileWithAudit } from "./paperclip";
+import { dueWpSite, markWpAttempt } from "./wordpress";
+import { runBlogAudit } from "./blog-pipeline";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -92,6 +92,11 @@ interface MonitorState {
   scheduled: string[];
   /** Delete full files of scheduled audits older than this many days (null = keep all). History records are always kept. */
   keepAuditDays: number | null;
+  /**
+   * Start the full daily audits of the monitored websites. Off by default: the daily automation now
+   * runs on the WordPress blogs (audit + auto-fix). Change checks and Search Console sync still run.
+   */
+  siteAudits: boolean;
 }
 
 const file = () => path.join(dataDir(), "monitor.json");
@@ -106,12 +111,13 @@ function newSite(url: string, builtIn: boolean): MonitoredSite {
 }
 
 export function readMonitor(): MonitorState {
-  let s: MonitorState = { version: 1, sites: [], events: [], scheduled: [], keepAuditDays: null };
+  let s: MonitorState = { version: 1, sites: [], events: [], scheduled: [], keepAuditDays: null, siteAudits: false };
   try {
     const raw = JSON.parse(fs.readFileSync(file(), "utf8"));
     s = {
       version: 1, sites: Array.isArray(raw.sites) ? raw.sites : [], events: Array.isArray(raw.events) ? raw.events : [], scheduled: Array.isArray(raw.scheduled) ? raw.scheduled : [],
       keepAuditDays: typeof raw.keepAuditDays === "number" && raw.keepAuditDays >= 7 ? raw.keepAuditDays : null,
+      siteAudits: raw.siteAudits === true,
     };
   } catch {
     /* first run */
@@ -218,6 +224,8 @@ export interface TickDeps extends SiteSizeDeps {
   now?: () => number;
   gsc?: GscDeps;
   startAudit?: (url: string, options: Record<string, unknown>, keywords: string[]) => Promise<{ id: string }>;
+  /** Start due website audits even when the daily website audits switch is off (tests). */
+  forceSiteAudits?: boolean;
 }
 
 async function defaultStart(url: string, options: Record<string, unknown>, keywords: string[]) {
@@ -353,6 +361,13 @@ export function pruneOldAudits(nowMs: number): string[] {
   return removed;
 }
 
+export async function setSiteAudits(on: boolean) {
+  return updateMonitor((m) => {
+    m.siteAudits = on;
+    return on;
+  });
+}
+
 export async function setRetention(days: number | null) {
   return updateMonitor((m) => {
     m.keepAuditDays = days;
@@ -428,20 +443,20 @@ export async function tick(deps: TickDeps = {}): Promise<{ started: string | nul
       }
     }
 
-    // WordPress blogs: one blog per pass, once a day; then verify/close its Paperclip issues
+    // WordPress blogs: one blog per pass, once a day; verify/close Paperclip issues and auto-send new ones
     const blog = dueWpSite(now());
     if (blog) {
       markWpAttempt(blog.id, now());
       try {
-        const audit = await auditWpSite(blog);
-        await reconcileWithAudit(audit).catch(() => undefined);
+        await runBlogAudit(blog);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         await updateMonitor((m) => pushEvent(m, { domain: blog.name, url: blog.url, kind: "error", title: `Blog audit failed: ${msg}`, auditId: null, prevAuditId: null, score: null, grade: null, diff: null, change: null }));
       }
     }
 
-    // Start one due audit, if there is room
+    // Start one due audit, if there is room (only when daily website audits are switched on)
+    if (!readMonitor().siteAudits && !deps.forceSiteAudits) return out;
     if (runningJobs().length >= maxConcurrentAudits()) return out;
     const all = listAudits({ includeHidden: true });
     const m = readMonitor();
@@ -522,7 +537,7 @@ export function monitorOverview() {
       search: searchSummary(site.domain),
     };
   });
-  return { enabled: monitorEnabled(), keepAuditDays: m.keepAuditDays, sites, events: m.events.slice(0, 100), unseen: m.events.filter((e) => !e.seen).length, scheduled: m.scheduled };
+  return { enabled: monitorEnabled(), keepAuditDays: m.keepAuditDays, siteAudits: m.siteAudits, sites, events: m.events.slice(0, 100), unseen: m.events.filter((e) => !e.seen).length, scheduled: m.scheduled };
 }
 
 function searchSummary(domain: string) {

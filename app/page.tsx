@@ -22,6 +22,7 @@ import { formatDate, formatNumber } from "@/lib/format";
 import type { HistoryData, OverviewData } from "@/lib/api-types";
 import type { Checklist } from "@/lib/server/checklist";
 import { ChecklistOverview } from "@/components/audit/checklist-overview";
+import { CommandCenter } from "@/components/blogs/command-center";
 
 export default function OverviewPage() {
   const audits = useApi(() => api.listAudits({ pageSize: 100 }), []);
@@ -40,17 +41,20 @@ export default function OverviewPage() {
   }, [latest]);
 
   const header = (
-    <PageHeader
-      title="SEO Overview"
-      description="Monitor website health, discover technical issues, and prioritize SEO improvements."
-      actions={
-        <Button asChild>
-          <Link href="/audits/new">
-            <PlusCircle className="size-4" /> New Audit
-          </Link>
-        </Button>
-      }
-    />
+    <>
+      <CommandCenter />
+      <PageHeader
+        title="Main websites"
+        description="Full-site SEO audits. Daily runs are off by default; switch them on in Monitoring, or start one here."
+        actions={
+          <Button asChild variant="outline">
+            <Link href="/audits/new">
+              <PlusCircle className="size-4" /> New Audit
+            </Link>
+          </Button>
+        }
+      />
+    </>
   );
 
   if (audits.loading && !audits.data) return <div className="space-y-6">{header}<LoadingSkeleton /></div>;

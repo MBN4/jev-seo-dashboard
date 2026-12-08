@@ -110,7 +110,7 @@ Query parameters: `q`, `status` (repeatable), `from`, `to` (YYYY-MM-DD), `sort=d
 | `GET /api/progress` | Per monitored site: `{domain, reports, latest, previous, open, openByTier{P0,P1,P2,Weekly}, fixedSinceLast, newSinceLast, fixedEver}` |
 | `GET /api/progress/{domain}` | `{ latest, previous, first, sinceLast{fixed[], newIssues[], worse[], better[], pagesFixed, pagesNew}, open[{id, title, tier, owner, count, prevCount, since, daysOpen, reportsOpen, reopened, series, pagesFixed, pagesNew}], intended[], fixLog[], timeline[], totals, search{latest, previous, history}, storage{audits, auditBytes, historyBytes, keepAuditDays} }` |
 | `GET /api/progress/{domain}/report` | Markdown progress report (download) |
-| `PATCH /api/monitor/settings` | `{ "keepAuditDays": null \| 14 \| 30 \| 90 \| 180 \| 365 }`: clean up the full files of old scheduled audits. History records are always kept. |
+| `PATCH /api/monitor/settings` | `{ "keepAuditDays"?: null \| 14 \| 30 \| 90 \| 180 \| 365, "siteAudits"?: boolean }`: clean up the full files of old scheduled audits (history records are always kept); switch daily website audits on or off (off by default; blogs are audited daily either way). Returns `{ keepAuditDays, siteAudits }`. |
 
 ## Search Console
 
@@ -133,11 +133,13 @@ Application passwords and the Paperclip API key are never returned.
 
 | Route | Description |
 | --- | --- |
-| `GET /api/wordpress` | `{ sites: [{id, name, url, username, addedAt, lastAudit{at, issues, byTier, counts, connector, yoast} \| null, approvals}] }` |
+| `GET /api/wordpress` | `{ sites: [{id, name, url, username, addedAt, lastAudit{at, issues, byTier, counts, connector, yoast} \| null, approvals, autoFix, nextAuditAt}] }` |
+| `GET /api/wordpress/live` | Live view: `{ now, auditing[{siteId, startedAt}], paperclip{configured, reachable}, agents[{id, name, role, status, current{runId, issue, issueKey, siteId, startedAt, log[]} \| null, last, runsToday}], issues[{siteId, key, identifier, sentAt, closedAt, startedAt, finishedAt, working, queued, runs}], sites[{id, name, url, autoFix, auditingSince, lastAuditAt, nextAuditAt, open, sent, working, verified}], activity[] }` |
+| `PATCH /api/wordpress/sites/{id}` | `{ autoFix?, name? }`: change a blog's settings. |
 | `POST /api/wordpress/sites` | `{ url, username, appPassword, name? }`. Tests the credentials, then saves (`201 {site, info}`). 401 for a wrong password, 409 if already connected. |
-| `GET /api/wordpress/sites/{id}` | `{ site, audit{at, counts, connector, yoast, notes, issues[]}, approvals, paperclip{configured, sent{key: {identifier, status, closedAt, url}}}, history, checks }` |
+| `GET /api/wordpress/sites/{id}` | `{ site, audit{at, counts, connector, yoast, notes, issues[]}, approvals, nextAuditAt, paperclip{configured, sent{key: {identifier, status, closedAt, url}}, timing{key: live issue}, agents[{name, role, issueKey, startedAt, log[]}]}, history, checks }` |
 | `DELETE /api/wordpress/sites/{id}` | Disconnect and forget the password (audits are kept) |
-| `POST /api/wordpress/sites/{id}/audit` | Audit now, then verify/reopen Paperclip issues: `{ at, issues, paperclip{verified[], reopened[]} }` |
+| `POST /api/wordpress/sites/{id}/audit` | Audit now, verify/reopen Paperclip issues, and (with auto-fix on) send new ones: `{ at, issues, paperclip{verified[], reopened[]}, sent, sendError }` |
 | `POST /api/wordpress/sites/{id}/approvals` | `{ keys[], approved }`. Only deletion issues of the latest audit (422 otherwise). |
 | `POST /api/wordpress/sites/{id}/paperclip` | `{ keys? }`. Creates Paperclip issues: `{ created[{key, identifier, role}], skipped[{key, reason}] }`. Unapproved deletions and already-open issues are skipped. |
 | `GET /api/paperclip/settings` | `{ url, companyId, agents{Content, Media, Technical}, hasApiKey }` |

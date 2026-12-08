@@ -250,3 +250,124 @@ export async function reconcileWithAudit(audit: WpAudit, deps: PcDeps = {}) {
   write(store);
   return { verified, reopened };
 }
+
+/* ------------------------------------------------------------------ live view ------------------------------------------------------------------ */
+
+interface PcRun {
+  id: string;
+  agentId: string;
+  issueId?: string | null;
+  status: string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  createdAt?: string | null;
+  error?: string | null;
+}
+
+export interface LiveAgent {
+  id: string;
+  name: string;
+  role: Role | null;
+  status: string;
+  /** The run in progress, if any. */
+  current: { runId: string; issue: string | null; issueKey: string | null; siteId: string | null; startedAt: string | null; log: string[] } | null;
+  last: { status: string; issue: string | null; startedAt: string | null; finishedAt: string | null; error: string | null } | null;
+  runsToday: number;
+}
+
+export interface LiveIssue {
+  siteId: string;
+  key: string;
+  identifier: string | null;
+  sentAt: string;
+  closedAt: string | null;
+  /** First time an agent started working on it, last time it finished, and whether a run is going now. */
+  startedAt: string | null;
+  finishedAt: string | null;
+  working: boolean;
+  /** A run for it is waiting in Paperclip's queue. */
+  queued: boolean;
+  runs: number;
+}
+
+/** Paperclip run statuses that are not finished (HEARTBEAT_RUN_STATUSES in Paperclip). */
+const ACTIVE = new Set(["queued", "running", "scheduled_retry"]);
+/** Actually executing (not just waiting in the queue). */
+const isRunning = (r: PcRun) => r.status === "running";
+const isActive = (r: PcRun) => ACTIVE.has(r.status) || (!r.finishedAt && r.status !== "succeeded" && r.status !== "failed" && r.status !== "cancelled" && r.status !== "timed_out");
+
+/** Readable lines from a run's NDJSON log ({ts, stream, chunk} per line); keeps the last `max`. */
+export function logLines(content: string, max = 8): string[] {
+  const out: string[] = [];
+  for (const raw of content.split("\n")) {
+    if (!raw.trim()) continue;
+    let chunk = raw;
+    try {
+      const j = JSON.parse(raw);
+      if (typeof j?.chunk === "string") chunk = j.chunk;
+    } catch {
+      /* plain text line */
+    }
+    for (const l of chunk.split("\n")) {
+      const t = l.replace(/\x1b\[[0-9;]*m/g, "").trim();
+      if (t) out.push(t.length > 220 ? `${t.slice(0, 217)}…` : t);
+    }
+  }
+  return out.slice(-max);
+}
+
+/** What the Paperclip agents are doing right now, plus per-issue timing for issues AuditPilot sent. */
+export async function paperclipLive(deps: PcDeps = {}): Promise<{ configured: boolean; reachable: boolean; agents: LiveAgent[]; issues: LiveIssue[] }> {
+  const store = read();
+  const { companyId, agents: roleMap } = store.settings;
+  const sentList = Object.entries(store.sent).map(([id, s]) => ({ ...s, key: id.split("|").slice(1).join("|") }));
+  const baseIssues = (runs: PcRun[]): LiveIssue[] =>
+    sentList.map((s) => {
+      const mine = runs.filter((r) => r.issueId === s.paperclipId);
+      const started = mine.map((r) => r.startedAt ?? r.createdAt).filter(Boolean).sort() as string[];
+      const finished = mine.map((r) => r.finishedAt).filter(Boolean).sort() as string[];
+      return { siteId: s.siteId, key: s.key, identifier: s.identifier, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), runs: mine.length };
+    });
+  if (!companyId) return { configured: false, reachable: false, agents: [], issues: baseIssues([]) };
+  let agents: Array<{ id: string; name: string; status: string }>;
+  let runs: PcRun[];
+  try {
+    [agents, runs] = await Promise.all([
+      pc<Array<{ id: string; name: string; status: string }>>(`/api/companies/${companyId}/agents`, {}, deps),
+      pc<PcRun[]>(`/api/companies/${companyId}/heartbeat-runs?limit=100`, {}, deps),
+    ]);
+  } catch {
+    return { configured: true, reachable: false, agents: [], issues: baseIssues([]) };
+  }
+  const byPcId = new Map(sentList.map((s) => [s.paperclipId, s]));
+  const roleOf = (id: string) => (ROLES.find((r) => roleMap[r] === id) ?? null);
+  const dayAgo = Date.now() - 86_400_000;
+  const live: LiveAgent[] = await Promise.all(
+    agents
+      .filter((a) => a.status !== "terminated")
+      .map(async (a) => {
+        const mine = runs.filter((r) => r.agentId === a.id).sort((x, y) => String(y.startedAt ?? y.createdAt).localeCompare(String(x.startedAt ?? x.createdAt)));
+        const cur = mine.find(isRunning) ?? mine.find(isActive);
+        const done = mine.find((r) => !isActive(r));
+        let current: LiveAgent["current"] = null;
+        if (cur) {
+          let log: string[] = [];
+          try {
+            log = logLines((await pc<{ content?: string }>(`/api/heartbeat-runs/${cur.id}/log`, {}, deps))?.content ?? "");
+          } catch {
+            /* log not available yet */
+          }
+          const s = cur.issueId ? byPcId.get(cur.issueId) : undefined;
+          current = { runId: cur.id, issue: s?.identifier ?? null, issueKey: s?.key ?? null, siteId: s?.siteId ?? null, startedAt: cur.startedAt ?? cur.createdAt ?? null, log };
+        }
+        const ls = done?.issueId ? byPcId.get(done.issueId) : undefined;
+        return {
+          id: a.id, name: a.name, role: roleOf(a.id), status: a.status, current,
+          last: done ? { status: done.status, issue: ls?.identifier ?? null, startedAt: done.startedAt ?? null, finishedAt: done.finishedAt ?? null, error: done.error ?? null } : null,
+          runsToday: mine.filter((r) => Date.parse(r.startedAt ?? r.createdAt ?? "") > dayAgo).length,
+        };
+      }),
+  );
+  live.sort((x, y) => (x.role ? ROLES.indexOf(x.role) : 9) - (y.role ? ROLES.indexOf(y.role) : 9));
+  return { configured: true, reachable: true, agents: live, issues: baseIssues(runs) };
+}

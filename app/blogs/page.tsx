@@ -15,6 +15,7 @@ import { useApi } from "@/hooks/use-api";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { Countdown } from "@/components/blogs/live";
 
 function ConnectForm({ onDone }: { onDone: () => void }) {
   const [v, setV] = useState({ name: "", url: "", username: "", appPassword: "" });
@@ -102,6 +103,7 @@ export default function BlogsPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{s.name}</p>
                   <p className="truncate text-xs text-muted-foreground">{s.url}</p>
+                  <p className="text-[11px] text-muted-foreground">Next audit in <Countdown to={s.nextAuditAt} /> · auto-fix {s.autoFix ? "on" : "off"}</p>
                 </div>
                 {s.lastAudit ? (
                   <>

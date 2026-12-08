@@ -289,3 +289,36 @@
     transform: translateY(-4px);
   }
 }
+
+/* ---------- Blog command center ---------- */
+@keyframes aurora {
+  0% { transform: translate(0, 0) scale(1) rotate(0deg); }
+  33% { transform: translate(6%, -8%) scale(1.15) rotate(25deg); }
+  66% { transform: translate(-6%, 6%) scale(0.95) rotate(-15deg); }
+  100% { transform: translate(0, 0) scale(1) rotate(0deg); }
+}
+@keyframes orbit { to { transform: rotate(360deg); } }
+@keyframes ping-soft {
+  0% { transform: scale(1); opacity: 0.55; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+@keyframes flow-dash { to { stroke-dashoffset: -24; } }
+@keyframes caret-blink { 50% { opacity: 0; } }
+@keyframes scan {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(400%); }
+}
+@layer utilities {
+  .animate-aurora { animation: aurora 18s ease-in-out infinite; }
+  .animate-orbit { animation: orbit 3.2s linear infinite; }
+  .animate-orbit-slow { animation: orbit 12s linear infinite; }
+  .animate-ping-soft { animation: ping-soft 2.2s cubic-bezier(0, 0, 0.2, 1) infinite; }
+  .animate-flow { animation: flow-dash 0.9s linear infinite; }
+  .animate-caret { animation: caret-blink 1s steps(1) infinite; }
+  .animate-scan { animation: scan 2.8s ease-in-out infinite; }
+  .bg-grid-faint {
+    background-image: linear-gradient(to right, color-mix(in oklch, var(--foreground) 6%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in oklch, var(--foreground) 6%, transparent) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+}

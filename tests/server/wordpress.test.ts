@@ -4,7 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeSandbox } from "../helpers";
 import { draftMeta, normMeta, runWpChecks, type WpData, type WpPost } from "@/lib/wp-checks";
 import { addWpSite, approvalsFor, auditWpSite, latestWpAudit, listWpSites, setApprovals } from "@/lib/server/wordpress";
-import { paperclipSettings, reconcileWithAudit, roleFor, savePaperclipSettings, sendToPaperclip } from "@/lib/server/paperclip";
+import { logLines, paperclipLive, paperclipSettings, reconcileWithAudit, roleFor, savePaperclipSettings, sendToPaperclip } from "@/lib/server/paperclip";
+import { readActivity, runBlogAudit } from "@/lib/server/blog-pipeline";
 
 const SITE = "http://blog.test/clustox/";
 const words = (n: number, topic = "DevOps pipelines") =>
@@ -202,6 +203,42 @@ describe("Paperclip hand-off", () => {
     expect(r.verified).toEqual(["meta_missing:post:1"]);
     expect(r.reopened).toEqual(["image_unused:image:10"]);
     expect(pc.issues.get("iss-2")!.patches[0]).toMatchObject({ reopen: true });
+  });
+});
+
+describe("blog pipeline and live view", () => {
+  it("audits, auto-sends new issues, logs activity, and respects the auto-fix switch", async () => {
+    const pc = fakePaperclip();
+    const site = listWpSites()[0];
+    const state = { posts: [post(5, { meta: {} })], auth: "admin:abcdabcdabcdabcd" };
+    const r = await runBlogAudit({ ...site, autoFix: false }, { fetcher: fakeWp(state), pcFetcher: pc.fetcher });
+    expect(r.sent).toBeNull();
+    const r2 = await runBlogAudit(site, { fetcher: fakeWp(state), pcFetcher: pc.fetcher });
+    expect(r2.sent!.created.length).toBeGreaterThan(0);
+    expect(r2.sent!.created.every((c) => !c.key.startsWith("image_unused"))).toBe(true);
+    const kinds = readActivity().map((a) => a.kind);
+    expect(kinds).toContain("audit");
+    expect(kinds).toContain("sent");
+  });
+
+  it("reads agent runs and log tails from Paperclip", async () => {
+    const line = (chunk: string) => JSON.stringify({ ts: "t", stream: "stdout", chunk });
+    expect(logLines(`${line("\u001b[32mfixing post 5\u001b[0m\nsaved")}\n`)).toEqual(["fixing post 5", "saved"]);
+    const now = new Date().toISOString();
+    const fetcher = (async (input: string | URL) => {
+      const u = new URL(String(input));
+      const j = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+      if (u.pathname.endsWith("/agents")) return j([{ id: "a-content", name: "Content Agent", status: "running" }, { id: "a-media", name: "Media Agent", status: "idle" }]);
+      if (u.pathname.endsWith("/heartbeat-runs")) return j([{ id: "r1", agentId: "a-content", issueId: "iss-1", status: "running", startedAt: now, finishedAt: null }, { id: "r0", agentId: "a-media", issueId: "iss-2", status: "succeeded", startedAt: now, finishedAt: now }]);
+      if (u.pathname === "/api/heartbeat-runs/r1/log") return j({ content: `${line("updating meta")}\n` });
+      return j({});
+    }) as typeof fetch;
+    const live = await paperclipLive({ fetcher });
+    expect(live.reachable).toBe(true);
+    const content = live.agents.find((a) => a.role === "Content")!;
+    expect(content.current).toMatchObject({ issue: "BLO-1", log: ["updating meta"] });
+    expect(live.agents.find((a) => a.role === "Media")!.current).toBeNull();
+    expect(live.issues.find((i) => i.identifier === "BLO-1")).toMatchObject({ working: true, startedAt: now });
   });
 });
 

@@ -144,6 +144,8 @@ Open **Monitoring** in the sidebar. The bell in the header shows how many change
 
 Audits run while AuditPilot is running. Leave `./start.sh` running, for example on an always-on machine, for true daily monitoring.
 
+**Daily website audits** (top of the page) is **off** by default: the main websites are then only audited when you start an audit yourself. Switch it on to audit them on their schedule again. WordPress blogs are audited every day either way.
+
 ## New Audit: your sites and page counting
 
 Pick a site from **Your sites**, or the chips under the URL field, or type any address. AuditPilot counts the site's pages from its sitemaps and sets **Maximum pages** and the time budget to match automatically. The maximum is 5,000 pages by default. You can still change the numbers before starting.
@@ -175,13 +177,26 @@ The first day shows only what is open. Comparisons start from the second report.
 1. Go to **Blogs → Connect a blog**. Enter the blog address, a WordPress username and an application password (from **Users → Profile → Application Passwords**). Connect each blog of a multisite separately.
 2. Press **Audit now**. Issues are listed by priority. Click one to see exactly what to change: the new meta description, the alt text, or the link to replace. You can copy them or open the post in WordPress.
 3. Deletions (unused images, sample content, empty categories) show **Approve deletion**. Nothing is deleted until you tick it.
-4. Tick the issues you want fixed and press **Send to Paperclip**. Each issue then shows its Paperclip number and status:
-   - **Agent working**: an agent has picked the issue up and is working on it;
-   - **Agent says fixed**: the agent reports the fix is done;
+4. With **Auto-fix** on (the default), every audit sends new issues to Paperclip by itself; deletions still wait for your approval. With it off, tick the issues you want fixed and press **Send to Paperclip**. Each issue then shows its Paperclip number and a live status with time:
+   - **Queued · 0 m 12 s**: sent, waiting for an agent; **Agent starting** means Paperclip has queued a run;
+   - **Fixing · 8 s** (pulsing, ticking): an agent is working on it right now. The agent's name, timer and its live log appear above the list, and the issue's details show each step: found, sent, agent started, agent finished, verified;
+   - **Fixed in 8.1 s · verifying next audit**: the agent finished; the next audit confirms it;
    - **Needs a person**: the issue needs writing, for example a thin post. Open it in Paperclip, do the task in WordPress, then click **Done** on its card (or **Won't do**);
    - **Won't do**: someone clicked Won't do;
    - **Verified fixed**: AuditPilot's next audit confirmed the fix.
-5. Blogs are re-audited every day. Fixes that did not stick are reopened in Paperclip.
+5. Blogs are re-audited every day (the page shows **Next audit in …**). Fixes that did not stick are reopened in Paperclip.
+
+### The Overview command center
+
+The top of **Overview** shows the blogs live:
+
+- **Status orb and headline**: what is happening now (auditing a blog, agents fixing, or all quiet) and a countdown to the next blog audit.
+- **Pipeline**: Found → Sent → Working → Fixed → Verified, counted from the latest audits and Paperclip's own run records.
+- **Agents**: one card per Paperclip agent. While it works you see the issue, a ticking timer and the last lines of its log; when idle, how long its last fix took.
+- **Blogs**: each blog's share of issues verified fixed, open issues and its next audit.
+- **Activity**: audits, issues sent, fixes verified, fixes reopened and errors, newest first.
+
+The view refreshes every 1.5 seconds while something is moving and every 5 seconds otherwise.
 
 See [WORDPRESS.md](WORDPRESS.md) for setup.
 

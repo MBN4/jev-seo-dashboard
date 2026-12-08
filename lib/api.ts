@@ -5,20 +5,38 @@ import type { SiteSize } from "@/lib/server/site-size";
 import type { monitorOverview } from "@/lib/server/monitor";
 import type { FixedIssue, IssueRecord, OpenIssue, Progress } from "@/lib/issue-progress";
 import type { WpAudit, WpSite } from "@/lib/server/wordpress";
-import type { SendResult, PaperclipSettings } from "@/lib/server/paperclip";
+import type { LiveAgent, LiveIssue, SendResult, PaperclipSettings } from "@/lib/server/paperclip";
+import type { BlogActivity } from "@/lib/server/blog-pipeline";
 import type { WP_CHECKS } from "@/lib/wp-checks";
 import type { GscAlert, MetricRow, SitemapInfo, kpis as gscKpis, opportunities as gscOpportunities, indexing as gscIndexing } from "@/lib/gsc-insights";
 
 export interface WpSiteRow extends WpSite {
   lastAudit: { at: string; issues: number; byTier: Record<string, number>; counts: WpAudit["counts"]; connector: boolean; yoast: boolean } | null;
   approvals: number;
+  autoFix: boolean;
+  nextAuditAt: string;
+}
+export interface WpLive {
+  now: string;
+  auditing: Array<{ siteId: string; startedAt: string }>;
+  paperclip: { configured: boolean; reachable: boolean };
+  agents: LiveAgent[];
+  issues: LiveIssue[];
+  sites: Array<{ id: string; name: string; url: string; autoFix: boolean; auditingSince: string | null; lastAuditAt: string | null; nextAuditAt: string; open: number; sent: number; working: number; verified: number }>;
+  activity: BlogActivity[];
 }
 export interface PcSent { identifier: string | null; paperclipId: string; status: string; closedAt?: string; url: string }
 export interface WpSiteView {
-  site: WpSite;
+  site: WpSite & { autoFix: boolean };
+  nextAuditAt: string;
   audit: WpAudit | null;
   approvals: Record<string, { approvedAt: string }>;
-  paperclip: { configured: boolean; sent: Record<string, PcSent> };
+  paperclip: {
+    configured: boolean;
+    sent: Record<string, PcSent>;
+    timing: Record<string, LiveIssue>;
+    agents: Array<{ name: string; role: string | null; issueKey: string | null; startedAt: string | null; log: string[] }>;
+  };
   history: Array<{ at: string; issues: number; byTier: Record<string, number> }>;
   checks: typeof WP_CHECKS;
 }
@@ -180,8 +198,11 @@ export const api = {
   wpSites: () => request<{ sites: WpSiteRow[] }>(`/api/wordpress`),
   wpSite: (id: string) => request<WpSiteView>(`/api/wordpress/sites/${enc(id)}`),
   wpAdd: (body: { name?: string; url: string; username: string; appPassword: string }) => request<{ site: WpSite }>(`/api/wordpress/sites`, { method: "POST", body: JSON.stringify(body) }),
+  wpLive: () => request<WpLive>(`/api/wordpress/live`),
+  wpUpdate: (id: string, body: { autoFix?: boolean; name?: string }) => request<{ site: WpSite & { autoFix: boolean } }>(`/api/wordpress/sites/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  setSiteAudits: (siteAudits: boolean) => request<{ keepAuditDays: number | null; siteAudits: boolean }>(`/api/monitor/settings`, { method: "PATCH", body: JSON.stringify({ siteAudits }) }),
   wpRemove: (id: string) => request<{ removed: boolean }>(`/api/wordpress/sites/${enc(id)}`, { method: "DELETE" }),
-  wpAudit: (id: string) => request<{ at: string; issues: number; paperclip: { verified: string[]; reopened: string[] } }>(`/api/wordpress/sites/${enc(id)}/audit`, { method: "POST" }),
+  wpAudit: (id: string) => request<{ at: string; issues: number; paperclip: { verified: string[]; reopened: string[] }; sent: number; sendError: string | null }>(`/api/wordpress/sites/${enc(id)}/audit`, { method: "POST" }),
   wpApprove: (id: string, keys: string[], approved: boolean) => request<{ approvals: Record<string, { approvedAt: string }> }>(`/api/wordpress/sites/${enc(id)}/approvals`, { method: "POST", body: JSON.stringify({ keys, approved }) }),
   wpSend: (id: string, keys?: string[]) => request<SendResult>(`/api/wordpress/sites/${enc(id)}/paperclip`, { method: "POST", body: JSON.stringify(keys ? { keys } : {}) }),
   pcSettings: () => request<PcSettings>(`/api/paperclip/settings`),

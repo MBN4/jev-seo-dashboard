@@ -13,6 +13,14 @@ Paperclip ── Content Fixer ──▶ meta descriptions, sample content, empt
     └── next audit: problem gone → issue closed "Verified by AuditPilot"; still there → reopened
 ```
 
+Every blog is audited once a day. After each audit (scheduled or **Audit now**), AuditPilot:
+
+1. verifies earlier fixes (closes them in Paperclip) and reopens fixes that did not hold;
+2. sends new issues to Paperclip when the blog's **Auto-fix** switch is on (default). Deletions are only sent after you approve them;
+3. writes each step to the activity log (`data/wordpress/activity.json`) shown on the Overview.
+
+The Overview and blog pages read Paperclip's run records (`heartbeat-runs` and their logs), so they show which agent is working on which issue, for how long, and its latest log lines.
+
 ## What is checked
 
 | Check | Priority | Who fixes it | Automatic fix |

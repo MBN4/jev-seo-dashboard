@@ -1,9 +1,13 @@
 "use client";
 import Link from "next/link";
-import { use, useMemo, useState } from "react";
+import { use, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, CheckCircle2, ExternalLink, Loader2, Pencil, RefreshCw, Send, ShieldAlert, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, CheckCircle2, Clock, ExternalLink, Loader2, Pencil, RefreshCw, Send, ShieldAlert, Trash2, Zap } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { AgentAvatar, Countdown, Elapsed, LogStream, span } from "@/components/blogs/live";
+import { EASE } from "@/components/motion/primitives";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PageHeader } from "@/components/common/page-header";
@@ -15,7 +19,7 @@ import { FilterChip } from "@/components/common/filter-chip";
 import { ConfirmationDialog } from "@/components/common/confirmation-dialog";
 import { CopyButton } from "@/components/audit/finding-breakdown-view";
 import { useApi } from "@/hooks/use-api";
-import { api, type PcSent } from "@/lib/api";
+import { api, type PcSent, type WpSiteView } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import type { WpIssue } from "@/lib/wp-checks";
 import { cn } from "@/lib/utils";
@@ -23,16 +27,6 @@ import { cn } from "@/lib/utils";
 const TIER_CLS: Record<string, string> = { P0: "bg-critical text-white", P1: "bg-critical-soft text-critical", P2: "bg-warning-soft text-warning-ink", Weekly: "bg-muted text-muted-foreground", Manual: "bg-muted text-muted-foreground", Ignore: "bg-muted text-muted-foreground" };
 const TIER_ORDER: Record<string, number> = { P0: 0, P1: 1, P2: 2, Weekly: 3, Manual: 4, Ignore: 5 };
 
-const PC_STATUS: Record<string, { label: string; cls: string }> = {
-  backlog: { label: "Backlog", cls: "bg-muted text-muted-foreground" },
-  todo: { label: "Sent: waiting", cls: "bg-info-soft text-info" },
-  in_progress: { label: "Agent working", cls: "bg-info-soft text-info" },
-  in_review: { label: "Needs a person", cls: "bg-warning-soft text-warning-ink" },
-  blocked: { label: "Needs a person", cls: "bg-warning-soft text-warning-ink" },
-  done: { label: "Agent says fixed", cls: "bg-success-soft text-success" },
-  cancelled: { label: "Won't do", cls: "bg-muted text-muted-foreground" },
-  unreachable: { label: "Paperclip offline", cls: "bg-muted text-muted-foreground" },
-};
 
 function FixLine({ fix }: { fix: WpIssue["fix"] }) {
   switch (fix.action) {
@@ -75,9 +69,108 @@ function FixLine({ fix }: { fix: WpIssue["fix"] }) {
   }
 }
 
-function IssueRow({ i, sent, approved, selected, onSelect, onApprove }: {
+type Timing = WpSiteView["paperclip"]["timing"][string];
+
+/** Status chip that shows time: queued for, fixing for (ticking), fixed in, verified. */
+function LiveChip({ sent, t }: { sent: PcSent; t?: Timing }) {
+  const base = "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[0.7rem] font-medium";
+  const id = sent.identifier ?? "Paperclip";
+  let body: React.ReactNode;
+  let cls: string;
+  if (sent.closedAt) {
+    cls = "bg-success-soft text-success";
+    body = <><CheckCircle2 className="size-3" /> {id} · Verified fixed{t?.sentAt ? ` in ${span(Date.parse(sent.closedAt) - Date.parse(t.sentAt))}` : ""}</>;
+  } else if (t?.working) {
+    cls = "bg-brand text-white shadow-[0_0_14px_-2px_var(--brand)]";
+    body = (
+      <>
+        <span className="relative flex size-2"><span className="animate-ping-soft absolute inset-0 rounded-full bg-white" /><span className="relative size-2 rounded-full bg-white" /></span>
+        {id} · Fixing · <Elapsed from={t.startedAt ?? t.sentAt} />
+      </>
+    );
+  } else if (sent.status === "in_review" || sent.status === "blocked") {
+    cls = "bg-warning-soft text-warning-ink";
+    body = <>{id} · Needs a person</>;
+  } else if (sent.status === "cancelled") {
+    cls = "bg-muted text-muted-foreground";
+    body = <>{id} · Won&apos;t do</>;
+  } else if (sent.status === "unreachable") {
+    cls = "bg-muted text-muted-foreground";
+    body = <>{id} · Paperclip offline</>;
+  } else if (sent.status === "done" || (t?.finishedAt && sent.status !== "todo")) {
+    cls = "bg-success-soft text-success";
+    body = <><Zap className="size-3" /> {id} · Fixed{t?.startedAt && t.finishedAt ? ` in ${span(Date.parse(t.finishedAt) - Date.parse(t.startedAt), true)}` : ""} · verifying next audit</>;
+  } else {
+    cls = "bg-info-soft text-info";
+    body = <><Clock className="size-3" /> {id} · {t?.queued ? "Agent starting" : "Queued"} · <Elapsed from={t?.sentAt ?? null} /></>;
+  }
+  return (
+    <AnimatePresence mode="wait">
+      <motion.a
+        key={cls}
+        href={sent.url}
+        target="_blank"
+        rel="noreferrer noopener"
+        title="Open in Paperclip"
+        initial={{ opacity: 0, scale: 0.9 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.9 }}
+        transition={{ duration: 0.25, ease: EASE }}
+        className={cn(base, cls)}
+      >
+        {body}
+      </motion.a>
+    </AnimatePresence>
+  );
+}
+
+/** Found → Sent → Agent started → Agent finished → Verified, with real timestamps. */
+function Journey({ sent, t, log }: { sent: PcSent; t?: Timing; log?: string[] }) {
+  const steps: Array<{ label: string; at: string | null; active?: boolean; note?: string }> = [
+    { label: "Found", at: null, note: "by audit" },
+    { label: "Sent to Paperclip", at: t?.sentAt ?? null },
+    { label: "Agent started", at: t?.startedAt ?? null, active: t?.working },
+    { label: "Agent finished", at: t?.working ? null : t?.finishedAt ?? null },
+    { label: "Verified by audit", at: sent.closedAt ?? null },
+  ];
+  const done = (x: (typeof steps)[number]) => Boolean(x.at || x.note);
+  const reached = steps.filter(done).length;
+  return (
+    <div className="space-y-2">
+      <ol className="flex flex-wrap items-start gap-y-2">
+        {steps.map((x, n) => (
+          <li key={x.label} className="flex items-start">
+            <div className="flex w-24 flex-col items-center text-center">
+              <motion.span
+                initial={{ scale: 0.6, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ delay: n * 0.08, duration: 0.3, ease: EASE }}
+                className={cn("relative grid size-5 place-items-center rounded-full border-2", done(x) ? "border-success bg-success" : x.active ? "border-brand bg-brand" : "border-muted-foreground/30 bg-card")}
+              >
+                {x.active && <span className="animate-ping-soft absolute inset-0 rounded-full bg-brand/50" />}
+                {done(x) && <CheckCircle2 className="size-3 text-white" />}
+              </motion.span>
+              <span className="mt-1 text-[11px] font-medium">{x.label}</span>
+              <span className="text-[10px] text-muted-foreground">{x.active ? <Elapsed from={x.at} /> : x.at ? new Date(x.at).toLocaleTimeString() : x.note ?? "—"}</span>
+            </div>
+            {n < steps.length - 1 && (
+              <span className="mt-2.5 h-0.5 w-6 overflow-hidden rounded bg-muted">
+                <motion.span className="block h-full bg-success" initial={{ width: 0 }} animate={{ width: n < reached - 1 ? "100%" : 0 }} transition={{ delay: n * 0.08 + 0.1, duration: 0.4, ease: EASE }} />
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {t?.working && log && <LogStream lines={log} active className="max-w-xl" />}
+    </div>
+  );
+}
+
+function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprove }: {
   i: WpIssue;
   sent?: PcSent;
+  timing?: Timing;
+  log?: string[];
   approved: boolean;
   selected: boolean;
   onSelect: (v: boolean) => void;
@@ -85,7 +178,6 @@ function IssueRow({ i, sent, approved, selected, onSelect, onApprove }: {
 }) {
   const [open, setOpen] = useState(false);
   const live = sent && !sent.closedAt;
-  const st = sent?.closedAt ? { label: "Verified fixed", cls: "bg-success-soft text-success" } : sent ? (PC_STATUS[sent.status] ?? { label: sent.status, cls: "bg-muted" }) : null;
   const sendable = !live && (!i.requiresApproval || approved);
   return (
     <li className="border-b last:border-b-0">
@@ -102,14 +194,11 @@ function IssueRow({ i, sent, approved, selected, onSelect, onApprove }: {
             <Trash2 className="size-3" /> {approved ? "Deletion approved" : "Approve deletion"}
           </label>
         )}
-        {st && (
-          <a href={sent!.url} target="_blank" rel="noreferrer noopener" className={cn("inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[0.7rem] font-medium", st.cls)} title="Open in Paperclip">
-            {sent!.identifier ?? "Paperclip"} · {st.label}
-          </a>
-        )}
+        {sent && <LiveChip sent={sent} t={timing} />}
       </div>
       {open && (
         <div className="space-y-3 border-t bg-muted/20 px-4 py-3 pl-14">
+          {sent && <Journey sent={sent} t={timing} log={log} />}
           <p className="text-sm"><b>Do this:</b> {i.todo}</p>
           <FixLine fix={i.fix} />
           {i.draft && <p className="flex items-center gap-1.5 text-xs text-warning-ink"><AlertTriangle className="size-3.5" /> Drafted from the post&apos;s own text. Read it before publishing.</p>}
@@ -139,9 +228,26 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
     return m;
   }, [issues]);
 
-  if (error) return <ErrorState error={error} onRetry={reload} />;
+  // Live: refresh every 2 s while an agent is on one of this blog's issues or one is queued, else every 15 s
+  const moving = Boolean(data && Object.entries(data.paperclip.sent).some(([k, s]) => !s.closedAt && (data.paperclip.timing[k]?.working || s.status === "todo" || s.status === "in_progress")));
+  useEffect(() => {
+    const t = setInterval(reload, moving ? 2000 : 15_000);
+    return () => clearInterval(t);
+  }, [moving, reload]);
+
+  if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   if (!data) return <LoadingSkeleton variant="panel" />;
   const { site, audit, approvals, paperclip, checks } = data;
+  const logFor = (key: string) => paperclip.agents.find((a) => a.issueKey === key)?.log;
+  const toggleAutoFix = async (v: boolean) => {
+    try {
+      const r = await api.wpUpdate(id, { autoFix: v });
+      setData({ ...data, site: r.site });
+      toast.success(v ? "Auto-fix on: new issues go to Paperclip after each audit." : "Auto-fix off: you send issues yourself.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not change auto-fix");
+    }
+  };
   const sent = paperclip.sent;
   const isSendable = (i: WpIssue) => !(sent[i.key] && !sent[i.key].closedAt) && (!i.requiresApproval || Boolean(approvals[i.key]));
   const sendable = issues.filter(isSendable);
@@ -155,7 +261,8 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
     try {
       const r = await api.wpAudit(id);
       const extra = [r.paperclip.verified.length && `${r.paperclip.verified.length} verified fixed in Paperclip`, r.paperclip.reopened.length && `${r.paperclip.reopened.length} reopened`].filter(Boolean).join(", ");
-      toast.success(`Audit done: ${r.issues} issue${r.issues === 1 ? "" : "s"}${extra ? ` · ${extra}` : ""}`);
+      toast.success(`Audit done: ${r.issues} issue${r.issues === 1 ? "" : "s"}${extra ? ` · ${extra}` : ""}${r.sent ? ` · ${r.sent} sent to Paperclip` : ""}`);
+      if (r.sendError) toast.warning(`Not sent to Paperclip: ${r.sendError}`);
       setPicked(null);
       reload();
     } catch (e) {
@@ -210,6 +317,35 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
           </div>
         }
       />
+
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border bg-card px-4 py-3 text-sm">
+        <label className="flex items-center gap-2.5">
+          <Switch checked={site.autoFix} onCheckedChange={(v) => void toggleAutoFix(v)} aria-label="Auto-fix" />
+          <span><b>Auto-fix</b> <span className="text-muted-foreground">send new issues to Paperclip after every audit (deletions still wait for you)</span></span>
+        </label>
+        <span className="ml-auto flex items-center gap-1.5 text-muted-foreground"><Clock className="size-4" /> Next audit in <b className="text-foreground"><Countdown to={data.nextAuditAt} /></b></span>
+      </div>
+
+      <AnimatePresence>
+        {paperclip.agents.length > 0 && (
+          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.35, ease: EASE }} className="overflow-hidden">
+            <div className="grid gap-3 rounded-xl border border-brand/40 bg-brand-soft/30 p-3 md:grid-cols-2">
+              {paperclip.agents.map((a) => (
+                <div key={a.name} className="flex gap-3">
+                  <AgentAvatar name={a.name} working />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <p className="flex items-baseline justify-between gap-2 text-sm">
+                      <span className="truncate"><Bot className="mr-1 inline size-3.5" /><b>{a.name}</b> is fixing {issues.find((i) => i.key === a.issueKey)?.object.title ?? "an issue"}</span>
+                      <Elapsed from={a.startedAt} className="font-semibold text-brand" />
+                    </p>
+                    <LogStream lines={a.log} active />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {!paperclip.configured && (
         <div className="flex items-center gap-3 rounded-lg border bg-info-soft/50 p-3 text-sm">
@@ -268,6 +404,8 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
                     key={i.key}
                     i={i}
                     sent={sent[i.key]}
+                    timing={paperclip.timing[i.key]}
+                    log={logFor(i.key)}
                     approved={Boolean(approvals[i.key])}
                     selected={selection.has(i.key)}
                     onSelect={(v) => select(i.key, v)}

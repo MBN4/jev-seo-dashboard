@@ -23,6 +23,8 @@ export interface WpSite {
   url: string;
   username: string;
   addedAt: string;
+  /** Send issues to Paperclip automatically after each audit (default on). Deletions still need approval. */
+  autoFix?: boolean;
 }
 
 interface Store {
@@ -187,6 +189,24 @@ export async function addWpSite(input: { name?: string; url: string; username: s
   }
 }
 
+export function updateWpSite(id: string, patch: Partial<Pick<WpSite, "name" | "autoFix">>): WpSite | null {
+  const s = readStore();
+  const site = s.sites.find((x) => x.id === id);
+  if (!site) return null;
+  if (patch.name !== undefined) site.name = patch.name.trim() || site.name;
+  if (patch.autoFix !== undefined) site.autoFix = patch.autoFix;
+  writeStore(s);
+  return site;
+}
+
+/** When the next daily audit of a blog is due (ISO), or now when it was never audited. */
+export function nextWpAuditAt(siteId: string, everyHours = WP_AUDIT_EVERY_HOURS): string {
+  const last = latestWpAudit(siteId);
+  return new Date(last ? Date.parse(last.at) + everyHours * 3_600_000 : Date.now()).toISOString();
+}
+
+export const WP_AUDIT_EVERY_HOURS = 24;
+
 export function removeWpSite(id: string) {
   const s = readStore();
   s.sites = s.sites.filter((x) => x.id !== id);
@@ -341,7 +361,7 @@ export function setApprovals(siteId: string, keys: string[], approved: boolean) 
 const lastWpAttempt = new Map<string, number>();
 
 /** The blog whose daily audit is most overdue (failed attempts retry after 6 hours), or null. */
-export function dueWpSite(now: number, everyHours = 24): WpSite | null {
+export function dueWpSite(now: number, everyHours = WP_AUDIT_EVERY_HOURS): WpSite | null {
   const H = 3_600_000;
   const due = listWpSites()
     .map((s) => ({ s, last: Date.parse(latestWpAudit(s.id)?.at ?? "1970-01-01T00:00:00Z") }))

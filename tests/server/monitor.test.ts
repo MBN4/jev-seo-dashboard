@@ -89,7 +89,7 @@ describe("monitoring scheduler", () => {
       return { id: `job-${started.length}` };
     };
     let now = Date.parse("2026-11-26T12:00:00Z");
-    const deps = { resolver: pub, fetcher: web(site), now: () => now, startAudit };
+    const deps = { resolver: pub, fetcher: web(site), now: () => now, startAudit, forceSiteAudits: true };
 
     // First pass: baseline event for the existing audit, snapshot taken, overdue audit started.
     const r1 = await tick(deps);
@@ -171,5 +171,24 @@ describe("crawl planning for big sites", () => {
     const { job, warnings } = await createAudit({ url: "https://big.example.org/", options: { maxPages: 15000, psi: false } }, pub);
     expect(job.options.maxPages).toBe(5000);
     expect(warnings.join(" ")).toMatch(/at most 5,000 pages/);
+  });
+});
+
+describe("daily website audits switch", () => {
+  it("is off by default, so the scheduler starts no website audit until it is switched on", async () => {
+    const { tick, readMonitor, setSiteAudits } = await import("@/lib/server/monitor");
+    expect(readMonitor().siteAudits).toBe(false);
+    const started: string[] = [];
+    const startAudit = async (url: string) => {
+      started.push(url);
+      return { id: `job-x-${started.length}` };
+    };
+    const site = { title: "T", urls: ["https://emailverify.io/"] };
+    const deps = { resolver: pub, fetcher: web(site), now: () => Date.parse("2027-02-01T12:00:00Z"), startAudit };
+    await tick(deps);
+    expect(started).toEqual([]);
+    await setSiteAudits(true);
+    expect(readMonitor().siteAudits).toBe(true);
+    await setSiteAudits(false);
   });
 });
