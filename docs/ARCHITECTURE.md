@@ -139,7 +139,7 @@ The sync stores `data/gsc/<domain>.json`. `lib/gsc-insights.ts` derives totals, 
   - Audits: `data/wordpress/audits/<id>/`.
 - **Paperclip.** `lib/server/paperclip.ts` creates one Paperclip issue per AuditPilot issue, assigned to the role's agent. Assigning the issue wakes the agent. After each audit, `reconcileWithAudit` closes the issues whose problem is gone and reopens the ones still present.
 - **Scheduler.** It audits one due blog per pass, once a day.
-- **Fixer agent.** `paperclip-agents/wp-fixer.mjs` is a Paperclip process agent. It reads its inbox, applies the `auditpilot-fix` block through the WordPress REST API, and reports back. Writing tasks are set to blocked, owned by the board.
+- **Fixer agent.** `paperclip-agents/wp-fixer.mjs` is a Paperclip process agent. It reads its inbox, applies the `auditpilot-fix` block through the WordPress REST API, and reports back. Writing tasks get a human-only "Done / Won't do" confirmation card and status `in_review`. When the person answers, Paperclip wakes the agent, which closes the issue as done or cancelled. Each reopen by AuditPilot starts a new card, so an old answer is never reused.
 
 ## Progress history
 

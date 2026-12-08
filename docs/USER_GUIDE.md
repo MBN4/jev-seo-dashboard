@@ -178,7 +178,8 @@ The first day shows only what is open. Comparisons start from the second report.
 4. Tick the issues you want fixed and press **Send to Paperclip**. Each issue then shows its Paperclip number and status:
    - **Agent working**: an agent has picked the issue up and is working on it;
    - **Agent says fixed**: the agent reports the fix is done;
-   - **Needs a person**: the issue needs writing, for example a thin post;
+   - **Needs a person**: the issue needs writing, for example a thin post. Open it in Paperclip, do the task in WordPress, then click **Done** on its card (or **Won't do**);
+   - **Won't do**: someone clicked Won't do;
    - **Verified fixed**: AuditPilot's next audit confirmed the fix.
 5. Blogs are re-audited every day. Fixes that did not stick are reopened in Paperclip.
 

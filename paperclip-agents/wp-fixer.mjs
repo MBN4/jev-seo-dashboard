@@ -9,7 +9,8 @@
  *   - each role may only run its own actions (FIXER_ROLE);
  *   - deletions run only when AuditPilot marked them approved, and images are re-checked as unused
  *     immediately before deletion; posts go to the trash (recoverable), not deleted outright;
- *   - "manual" tasks (e.g. expanding thin content) are handed back to a person, never faked.
+ *   - "manual" tasks (e.g. expanding thin content) are handed to a person with a Done / Won't do
+ *     card in Paperclip, never faked.
  *
  * Environment (Paperclip injects PAPERCLIP_*; set the rest in the agent's adapter env / secrets):
  *   PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_AGENT_ID, PAPERCLIP_RUN_ID
@@ -33,17 +34,85 @@ function log(...a) {
 }
 
 
+/** This issue's hand-back cards, newest first. */
+async function handBackCards(issueId) {
+  const list = await pc(`/api/issues/${issueId}/interactions`);
+  return (Array.isArray(list) ? list : list.items || [])
+    .filter((i) => String(i.idempotencyKey || "").startsWith("auditpilot-handback:"))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
 /**
- * Hand an issue back to a person: status "blocked" with the board as the unblock owner (Paperclip
- * requires an unblockDescriptor for this). If Paperclip still refuses, leave a comment so the run ends cleanly.
+ * Hand an issue to a person. Paperclip (2026.12+) does not let agents name the board as the unblock
+ * owner, so the supported path is a human-only confirmation card on the issue plus status "in_review".
+ * The person does the task and clicks "Done" (or "Won't do"); Paperclip then wakes this agent, which
+ * closes the issue (see settleHandBack). AuditPilot still verifies the result on its next audit.
+ * Issues in "in_review" are not picked up again, so a hand-back never loops.
  */
 async function handBack(issueId, comment) {
-  const action = comment.replace(/^\S+\s*/, "").slice(0, 2000);
+  const task = comment.replace(/^\S+\s*/, "");
+  let card = false;
   try {
-    await pc(`/api/issues/${issueId}`, { method: "PATCH", body: JSON.stringify({ status: "blocked", unblockDescriptor: { owner: "board", action }, comment }) });
+    // One card per round: after AuditPilot reopens an issue, the person is asked again.
+    const round = (await handBackCards(issueId)).filter((c) => c.status !== "pending").length + 1;
+    await pc(`/api/issues/${issueId}/interactions`, {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "request_confirmation",
+        idempotencyKey: `auditpilot-handback:${issueId}:${round}`,
+        title: "Needs a person",
+        resolverPolicy: "human_only",
+        continuationPolicy: "wake_assignee",
+        payload: {
+          version: 1,
+          prompt: task.slice(0, 1000),
+          detailsMarkdown: "Do this in WordPress, then click **Done**. AuditPilot checks the blog on its next audit and reopens this issue if the problem is still there.",
+          acceptLabel: "Done",
+          rejectLabel: "Won't do",
+          rejectRequiresReason: false,
+        },
+      }),
+    });
+    card = true;
   } catch (e) {
-    await pc(`/api/issues/${issueId}`, { method: "PATCH", body: JSON.stringify({ comment: `${comment}\n\n(Could not mark it blocked: ${e.message})` }) });
+    log(`could not add the confirmation card: ${e.message}`);
   }
+  const note = card ? `${comment}\n\nWhen it is done, click **Done** on the card.` : comment;
+  try {
+    await pc(`/api/issues/${issueId}`, { method: "PATCH", body: JSON.stringify({ status: "in_review", comment: note }) });
+  } catch (e) {
+    await pc(`/api/issues/${issueId}`, { method: "PATCH", body: JSON.stringify({ comment: `${note}\n\n(Could not move it to review: ${e.message})` }) });
+  }
+}
+
+/**
+ * If a person already answered this issue's hand-back card, close the issue ("Done" -> done,
+ * "Won't do" -> cancelled) and return true. Paperclip moves an answered issue back to in_progress
+ * and wakes the agent, so this runs before anything else for every issue.
+ */
+async function settleHandBack(item) {
+  let card;
+  try {
+    [card] = await handBackCards(item.id);
+  } catch {
+    return false;
+  }
+  if (!card) return false;
+  const outcome = String(card.result?.outcome || card.status || "");
+  if (outcome !== "accepted" && outcome !== "rejected") return false;
+  // An answer given before AuditPilot reopened the issue no longer counts: ask again.
+  const comments = await pc(`/api/issues/${item.id}/comments`).catch(() => []);
+  const reopenedAt = Math.max(0, ...(Array.isArray(comments) ? comments : []).filter((c) => String(c.body || "").startsWith("⚠️ AuditPilot still finds")).map((c) => Date.parse(c.createdAt)));
+  if (Date.parse(card.resolvedAt || card.updatedAt) < reopenedAt) return false;
+  const accepted = outcome === "accepted";
+  const by = accepted ? "✅ A person marked this done. AuditPilot will confirm it on its next audit of the blog." : "➖ A person chose not to do this.";
+  try {
+    await pc(`/api/issues/${item.id}`, { method: "PATCH", body: JSON.stringify({ status: accepted ? "done" : "cancelled", comment: by }) });
+    log(`${item.identifier}: ${accepted ? "done (confirmed by a person)" : "won't do"}`);
+  } catch (e) {
+    log(`${item.identifier}: could not close: ${e.message}`);
+  }
+  return true;
 }
 
 async function pc(path, init = {}) {
@@ -133,9 +202,12 @@ async function apply(fix) {
 async function main() {
   if (!API || !env.PAPERCLIP_API_KEY) throw new Error("Run this from Paperclip (PAPERCLIP_API_URL and PAPERCLIP_API_KEY are missing).");
   const inbox = await pc("/api/agents/me/inbox-lite");
-  const open = (Array.isArray(inbox) ? inbox : inbox.items || []).filter((i) => ["todo", "backlog", "in_progress"].includes(i.status));
+  const all = Array.isArray(inbox) ? inbox : inbox.items || [];
+  const open = all.filter((i) => ["todo", "backlog", "in_progress", "in_review"].includes(i.status));
   log(`${open.length} open issue(s)`);
   for (const item of open) {
+    if (await settleHandBack(item)) continue;
+    if (item.status === "in_review") continue; // waiting for a person
     const issue = await pc(`/api/issues/${item.id}`);
     let fix;
     try {

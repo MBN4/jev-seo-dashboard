@@ -24,7 +24,7 @@ Paperclip ── Content Fixer ──▶ meta descriptions, sample content, empt
 | Meta description too short (under 70 characters) | P2 | Content | Writes a fuller one from the post |
 | Meta description duplicated on several posts | P2 | Content | Writes a unique one for each post |
 | Meta description doesn't match the post (shares no key words with the title) | P2 | Content | Writes one from the post |
-| Thin content (posts under 300 words, pages under 150) | P2 | Content | No. It goes to a person (blocked in Paperclip with the exact task) |
+| Thin content (posts under 300 words, pages under 150) | P2 | Content | No. It goes to a person (a **Done / Won't do** card in Paperclip with the exact task) |
 | Duplicate post title | P2 | Content | No. It goes to a person |
 | Image without alt text, shown in a post | P2 | Media | Writes alt text from the image name |
 | Unused image (not in any post, page, featured image, gallery, site icon, logo or setting) | Weekly | Media | Deletes it permanently, **only after you approve** |
@@ -38,7 +38,7 @@ Drafted descriptions are built from the post's own text and never copy another p
 - The Media agent re-checks that an image is still unused just before deleting it.
 - Posts go to the Trash (restorable for 30 days), not deleted outright.
 - Each agent may only run its own role's actions and only on the blogs in its `WP_ALLOWED_SITES`.
-- Content that needs writing (thin posts, duplicate titles) is never invented. It is handed back to a person in Paperclip as **blocked** with the exact task.
+- Content that needs writing (thin posts, duplicate titles) is never invented. It is handed to a person in Paperclip: the issue moves to review with a card that names the exact task. Do the task, then click **Done** (or **Won't do**) on the card. If you click Done but the problem is still there, the next audit reopens the issue and asks again.
 - AuditPilot, not the agent, decides when an issue is fixed. If an agent says "done" but the next audit still finds the problem, the issue is reopened.
 - WordPress application passwords are stored on the AuditPilot machine in `data/wordpress/secrets.json` (mode 600). The API never returns them. In Paperclip, the setup script stores the password as a company secret.
 

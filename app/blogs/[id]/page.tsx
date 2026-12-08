@@ -27,10 +27,10 @@ const PC_STATUS: Record<string, { label: string; cls: string }> = {
   backlog: { label: "Backlog", cls: "bg-muted text-muted-foreground" },
   todo: { label: "Sent: waiting", cls: "bg-info-soft text-info" },
   in_progress: { label: "Agent working", cls: "bg-info-soft text-info" },
-  in_review: { label: "In review", cls: "bg-info-soft text-info" },
+  in_review: { label: "Needs a person", cls: "bg-warning-soft text-warning-ink" },
   blocked: { label: "Needs a person", cls: "bg-warning-soft text-warning-ink" },
   done: { label: "Agent says fixed", cls: "bg-success-soft text-success" },
-  cancelled: { label: "Cancelled", cls: "bg-muted text-muted-foreground" },
+  cancelled: { label: "Won't do", cls: "bg-muted text-muted-foreground" },
   unreachable: { label: "Paperclip offline", cls: "bg-muted text-muted-foreground" },
 };
 
