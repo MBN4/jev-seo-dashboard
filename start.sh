@@ -33,35 +33,40 @@ fi
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 if [ "$NODE_MAJOR" -lt 18 ]; then red "Node $(node -v) is too old; Next.js 15 needs Node 18.18 or newer."; exit 1; fi
 
-# 2. Audit engine
+# 2. Audit engine (optional: without it, Blogs, Search Console and the rest still work, but
+#    full-site audits cannot start)
+ENGINE_OK=1
 if [ ! -f "$ENGINE_DIR/jevseo/cli.py" ]; then
-  red "Audit engine not found at: $ENGINE_DIR"
-  echo "  Set its folder in .env.local, e.g.:"
+  ENGINE_OK=0
+  printf '\033[33m%s\033[0m\n' "Audit engine not found at: $ENGINE_DIR"
+  echo "  AuditPilot starts anyway: Blogs, Search Console, Monitoring and history work,"
+  echo "  but full-site audits are off until the engine is installed. To add it later:"
   echo "    echo 'AUDITPILOT_ENGINE_DIR=$HOME/path/to/engine' >> .env.local"
   echo "  (see docs/INSTALLATION.md)"
-  fail=1
 fi
 
 # 3. Python environment used by the engine
-PY="${AUDITPILOT_ENGINE_PYTHON:-${RANKORA_ENGINE_PYTHON:-${JEVSEO_PYTHON:-}}}"
-if [ -z "$PY" ]; then
-  for c in "$ENGINE_DIR/.venv/bin/python" "$ENGINE_DIR/venv/bin/python"; do [ -x "$c" ] && PY="$c" && break; done
-fi
-if [ -z "$PY" ]; then
-  red "No Python virtualenv found for the engine ($ENGINE_DIR/.venv)."
-  echo "  Create one (uv works on Ubuntu 20.04):"
-  echo "    cd $ENGINE_DIR && uv venv .venv -p 3.12 && uv pip install -p .venv/bin/python -r requirements.txt"
-  echo "  or set AUDITPILOT_ENGINE_PYTHON in .env.local to the interpreter you already use."
-  fail=1
-elif ! PYTHONPATH="$ENGINE_DIR" "$PY" -c "import requests, bs4, lxml, matplotlib, jinja2, weasyprint, openpyxl" 2>/dev/null; then
-  red "Engine Python ($PY) is missing packages. Run:"
-  echo "    $PY -m pip install -r $ENGINE_DIR/requirements.txt"
-  fail=1
-fi
-[ "$fail" = 1 ] && exit 1
-export AUDITPILOT_ENGINE_DIR="$ENGINE_DIR" AUDITPILOT_ENGINE_PYTHON="$PY"
-if ! PYTHONPATH="$ENGINE_DIR" "$PY" -c "import playwright" 2>/dev/null; then
-  dim "Note: Playwright not installed; JavaScript rendering is off. Standard crawling works normally."
+if [ "$ENGINE_OK" = 1 ]; then
+  PY="${AUDITPILOT_ENGINE_PYTHON:-${RANKORA_ENGINE_PYTHON:-${JEVSEO_PYTHON:-}}}"
+  if [ -z "$PY" ]; then
+    for c in "$ENGINE_DIR/.venv/bin/python" "$ENGINE_DIR/venv/bin/python"; do [ -x "$c" ] && PY="$c" && break; done
+  fi
+  if [ -z "$PY" ]; then
+    red "No Python virtualenv found for the engine ($ENGINE_DIR/.venv)."
+    echo "  Create one (uv works on Ubuntu 20.04):"
+    echo "    cd $ENGINE_DIR && uv venv .venv -p 3.12 && uv pip install -p .venv/bin/python -r requirements.txt"
+    echo "  or set AUDITPILOT_ENGINE_PYTHON in .env.local to the interpreter you already use."
+    fail=1
+  elif ! PYTHONPATH="$ENGINE_DIR" "$PY" -c "import requests, bs4, lxml, matplotlib, jinja2, weasyprint, openpyxl" 2>/dev/null; then
+    red "Engine Python ($PY) is missing packages. Run:"
+    echo "    $PY -m pip install -r $ENGINE_DIR/requirements.txt"
+    fail=1
+  fi
+  [ "$fail" = 1 ] && exit 1
+  export AUDITPILOT_ENGINE_DIR="$ENGINE_DIR" AUDITPILOT_ENGINE_PYTHON="$PY"
+  if ! PYTHONPATH="$ENGINE_DIR" "$PY" -c "import playwright" 2>/dev/null; then
+    dim "Note: Playwright not installed; JavaScript rendering is off. Standard crawling works normally."
+  fi
 fi
 
 # Large audits (thousands of pages) are loaded whole; give Node room unless the user chose a size.
