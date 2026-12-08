@@ -58,6 +58,7 @@ export function CommandCenter() {
 
 function Hero({ data, children }: { data: WpLive; children?: React.ReactNode }) {
   const working = data.agents.filter((a) => a.current);
+  const needPerson = data.issues.filter((i) => !i.closedAt && NEEDS_PERSON.has(i.status ?? "")).length;
   const auditingSite = data.auditing.length ? data.sites.find((s) => s.id === data.auditing[0].siteId) : undefined;
   const next = data.sites.map((s) => s).sort((a, b) => a.nextAuditAt.localeCompare(b.nextAuditAt))[0];
   const state = auditingSite || working.length ? "working" : !data.paperclip.reachable && data.paperclip.configured ? "offline" : "idle";
@@ -115,6 +116,11 @@ function Hero({ data, children }: { data: WpLive; children?: React.ReactNode }) 
           </div>
         )}
       </div>
+      {needPerson > 0 && (
+        <Link href="/blogs" className="relative mt-4 inline-flex items-center gap-2 rounded-full border border-warning/40 bg-warning-soft px-3 py-1 text-xs font-medium text-warning-ink hover:underline">
+          <AlertTriangle className="size-3.5" /> {needPerson} issue{needPerson === 1 ? " needs" : "s need"} a person: open it in Paperclip and click Done or Won&apos;t do
+        </Link>
+      )}
       {children}
     </motion.section>
   );
@@ -122,8 +128,12 @@ function Hero({ data, children }: { data: WpLive; children?: React.ReactNode }) 
 
 /* ----------------------------------------------------------- pipeline ----------------------------------------------------------- */
 
+const NEEDS_PERSON = new Set(["in_review", "blocked"]);
+const SET_ASIDE = new Set(["cancelled"]);
+
 function Pipeline({ data }: { data: WpLive }) {
-  const live = data.issues;
+  // Issues a person must act on, or decided not to do, are not counted as moving through the agents
+  const live = data.issues.filter((i) => i.closedAt || !(NEEDS_PERSON.has(i.status ?? "") || SET_ASIDE.has(i.status ?? "")));
   const stages = [
     { label: "Found", hint: "open in the latest audits", value: data.sites.reduce((n, s) => n + s.open, 0), icon: Radar, tone: "text-warning" },
     { label: "Sent", hint: "queued for a Paperclip agent", value: live.filter((i) => !i.closedAt && !i.working && !i.finishedAt).length, icon: Send, tone: "text-info" },

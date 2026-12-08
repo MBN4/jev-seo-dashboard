@@ -285,6 +285,8 @@ export interface LiveIssue {
   startedAt: string | null;
   finishedAt: string | null;
   working: boolean;
+  /** Paperclip's status of the issue (todo, in_progress, in_review, blocked, done, cancelled), when known. */
+  status: string | null;
   /** A run for it is waiting in Paperclip's queue. */
   queued: boolean;
   runs: number;
@@ -321,20 +323,22 @@ export async function paperclipLive(deps: PcDeps = {}): Promise<{ configured: bo
   const store = read();
   const { companyId, agents: roleMap } = store.settings;
   const sentList = Object.entries(store.sent).map(([id, s]) => ({ ...s, key: id.split("|").slice(1).join("|") }));
-  const baseIssues = (runs: PcRun[]): LiveIssue[] =>
+  const baseIssues = (runs: PcRun[], statuses: Map<string, string> = new Map()): LiveIssue[] =>
     sentList.map((s) => {
       const mine = runs.filter((r) => r.issueId === s.paperclipId);
       const started = mine.map((r) => r.startedAt ?? r.createdAt).filter(Boolean).sort() as string[];
       const finished = mine.map((r) => r.finishedAt).filter(Boolean).sort() as string[];
-      return { siteId: s.siteId, key: s.key, identifier: s.identifier, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), runs: mine.length };
+      return { siteId: s.siteId, key: s.key, identifier: s.identifier, status: statuses.get(s.paperclipId) ?? null, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), runs: mine.length };
     });
   if (!companyId) return { configured: false, reachable: false, agents: [], issues: baseIssues([]) };
   let agents: Array<{ id: string; name: string; status: string }>;
   let runs: PcRun[];
+  let pcIssues: Array<{ id: string; status: string }>;
   try {
-    [agents, runs] = await Promise.all([
+    [agents, runs, pcIssues] = await Promise.all([
       pc<Array<{ id: string; name: string; status: string }>>(`/api/companies/${companyId}/agents`, {}, deps),
       pc<PcRun[]>(`/api/companies/${companyId}/heartbeat-runs?limit=100`, {}, deps),
+      pc<Array<{ id: string; status: string }>>(`/api/companies/${companyId}/issues`, {}, deps).catch(() => []),
     ]);
   } catch {
     return { configured: true, reachable: false, agents: [], issues: baseIssues([]) };
@@ -369,5 +373,6 @@ export async function paperclipLive(deps: PcDeps = {}): Promise<{ configured: bo
       }),
   );
   live.sort((x, y) => (x.role ? ROLES.indexOf(x.role) : 9) - (y.role ? ROLES.indexOf(y.role) : 9));
-  return { configured: true, reachable: true, agents: live, issues: baseIssues(runs) };
+  const statuses = new Map((Array.isArray(pcIssues) ? pcIssues : []).map((i) => [i.id, i.status]));
+  return { configured: true, reachable: true, agents: live, issues: baseIssues(runs, statuses) };
 }

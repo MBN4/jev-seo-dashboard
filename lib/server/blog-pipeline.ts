@@ -54,7 +54,7 @@ export function auditingNow(): Array<{ siteId: string; startedAt: string }> {
   return [...auditing.entries()].map(([siteId, startedAt]) => ({ siteId, startedAt }));
 }
 
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : /(s|x|ch|sh)$/.test(w) ? "es" : "s"}`;
 
 export async function runBlogAudit(site: WpSite, deps: { fetcher?: typeof fetch; pcFetcher?: typeof fetch } = {}): Promise<BlogRunResult> {
   const pcDeps = { fetcher: deps.pcFetcher };
