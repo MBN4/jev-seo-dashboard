@@ -204,3 +204,12 @@ describe("Paperclip hand-off", () => {
     expect(pc.issues.get("iss-2")!.patches[0]).toMatchObject({ reopen: true });
   });
 });
+
+describe("unreachable blog", () => {
+  it("explains a refused connection instead of failing with a server error", async () => {
+    const refused = (async () => {
+      throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+    }) as unknown as typeof fetch;
+    await expect(addWpSite({ url: "http://localhost:9/blog/", username: "admin", appPassword: "abcdabcdabcd" }, { fetcher: refused })).rejects.toThrow(/Cannot reach localhost:9: nothing is answering/);
+  });
+});

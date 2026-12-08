@@ -103,11 +103,22 @@ async function wpFetch(site: WpSite, rel: string, deps: WpDeps = {}, init: Reque
   if (!pass) throw new WpError(412, "No application password saved for this site.");
   const url = new URL(rel.replace(/^\//, ""), site.url).toString();
   if (!url.startsWith(site.url)) throw new WpError(400, "Refusing to call outside the site.");
-  return (deps.fetcher ?? fetch)(url, {
-    ...init,
-    redirect: "manual",
-    headers: { Authorization: `Basic ${Buffer.from(`${site.username}:${pass}`).toString("base64")}`, Accept: "application/json", ...(init.headers ?? {}) },
-  });
+  try {
+    return await (deps.fetcher ?? fetch)(url, {
+      ...init,
+      redirect: "manual",
+      signal: init.signal ?? AbortSignal.timeout(60_000),
+      headers: { Authorization: `Basic ${Buffer.from(`${site.username}:${pass}`).toString("base64")}`, Accept: "application/json", ...(init.headers ?? {}) },
+    });
+  } catch (e) {
+    const code = (e as { cause?: { code?: string } }).cause?.code;
+    const why =
+      code === "ECONNREFUSED" ? "nothing is answering at that address (is the site or the test WordPress running?)"
+      : code === "ENOTFOUND" ? "the address does not exist (check the spelling)"
+      : (e as Error).name === "TimeoutError" ? "it did not answer within 60 seconds"
+      : code ?? (e as Error).message;
+    throw new WpError(502, `Cannot reach ${new URL(site.url).host}: ${why}.`);
+  }
 }
 
 async function wpJson<T>(site: WpSite, rel: string, deps: WpDeps = {}): Promise<{ data: T; totalPages: number }> {
