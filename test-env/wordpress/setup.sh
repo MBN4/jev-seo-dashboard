@@ -1,15 +1,34 @@
 #!/usr/bin/env bash
-# Build the test WordPress multisite: http://localhost:8088 (admin / admin).
+# Build the test WordPress multisite: http://localhost:<port> (admin / admin).
 #   ./setup.sh          create (or reuse) and seed
 #   ./setup.sh --reset  delete everything and start again
+# The port is 8088, or the first free port after it; the choice is remembered in cache/port.
+# Set WP_TEST_PORT=8090 (for example) to choose it yourself.
 set -euo pipefail
 cd "$(dirname "$0")"
-URL="http://localhost:8088"
 SITES="clustox tellbear emailverify inboxwarm mycoldinbox"
-
-if [ "${1:-}" = "--reset" ]; then docker compose down -v --remove-orphans; fi
-
 mkdir -p cache
+
+if [ "${1:-}" = "--reset" ]; then
+  WP_TEST_PORT="${WP_TEST_PORT:-$(cat cache/port 2>/dev/null || echo 8088)}" docker compose down -v --remove-orphans
+  rm -f cache/port cache/app-password.txt
+fi
+
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+if [ -z "${WP_TEST_PORT:-}" ]; then
+  if [ -s cache/port ]; then
+    WP_TEST_PORT="$(cat cache/port)"
+  else
+    WP_TEST_PORT=8088
+    while port_in_use "$WP_TEST_PORT"; do
+      WP_TEST_PORT=$((WP_TEST_PORT + 1))
+      [ "$WP_TEST_PORT" -le 8199 ] || { echo "No free port between 8088 and 8199. Set WP_TEST_PORT=<free port>."; exit 1; }
+    done
+  fi
+fi
+export WP_TEST_PORT
+URL="http://localhost:$WP_TEST_PORT"
+echo "Using $URL"
 [ -s cache/wordpress-seo.zip ] || curl -fsSL -o cache/wordpress-seo.zip https://downloads.wordpress.org/plugin/wordpress-seo.latest-stable.zip
 
 docker compose up -d
@@ -25,7 +44,7 @@ if ! wp core is-installed --network 2>/dev/null; then
 <?php
 define('MULTISITE', true);
 define('SUBDOMAIN_INSTALL', false);
-define('DOMAIN_CURRENT_SITE', 'localhost:8088');
+define('DOMAIN_CURRENT_SITE', 'localhost:$WP_TEST_PORT');
 define('PATH_CURRENT_SITE', '/');
 define('SITE_ID_CURRENT_SITE', 1);
 define('BLOG_ID_CURRENT_SITE', 1);
@@ -54,14 +73,16 @@ wp plugin activate wordpress-seo --network || true
 wp plugin activate auditpilot-connector --network || true
 wp rewrite structure '/%postname%/' >/dev/null
 
+EXISTING="$(wp site list --field=url)"
 for s in $SITES; do
-  if ! wp site list --field=url | grep -q "/$s/"; then
+  if ! grep -q "/$s/" <<<"$EXISTING"; then
     wp site create --slug="$s" --title="$s blog" --email=admin@example.test >/dev/null
   fi
   wp --url="$URL/$s/" rewrite structure '/%postname%/' >/dev/null
   wp --url="$URL/$s/" eval-file /seed/seed.php "$s"
 done
 
+echo "$WP_TEST_PORT" > cache/port
 if [ ! -s cache/app-password.txt ]; then
   wp user application-password create admin auditpilot --porcelain > cache/app-password.txt
 fi

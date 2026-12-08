@@ -76,7 +76,7 @@ To have an AI write those, add a Claude Code agent in Paperclip (adapter `claude
 `test-env/wordpress/` builds a throwaway WordPress multisite in Docker. It uses WordPress 7.1 with Yoast SEO 29 and the connector, and has the same five blogs. Every blog is seeded with known problems: missing, long, short, duplicate and off-topic meta descriptions, a thin post, a duplicate title, unused images, an image without alt text, a broken link, an empty category and the sample content.
 
 ```bash
-test-env/wordpress/setup.sh          # build and seed (http://localhost:8088, admin/admin)
+test-env/wordpress/setup.sh          # build and seed (http://localhost:8088 or the next free port, admin/admin)
 test-env/wordpress/setup.sh --reset  # wipe and start over
 ```
 
