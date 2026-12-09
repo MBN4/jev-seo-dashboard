@@ -396,6 +396,17 @@ async function writeJob(fix) {
     const prompt = `Expand this WordPress ${job.postType} to at least ${job.minWords} words (it has ${before} now).\n\nTitle: ${title}\n\nCurrent content (HTML):\n${html}\n\nKeep every existing sentence, link, image and heading (you may lightly smooth wording for flow). Add useful, specific sections that help the reader: explanations, practical steps, checklists, common mistakes. If the content uses WordPress block comments (<!-- wp:... -->), wrap new blocks the same way.\nUse only these tags: p, h2, h3, ul, ol, li, strong, em, a, blockquote, plus the existing images. Do not add new links.\n\nReply with the full new HTML content only, no explanation, no code fences.`;
     let out = await ask(`You are a careful blog editor improving thin WordPress posts for SEO.\n${RULES}`, prompt, "medium");
     out = out.replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/, "").trim();
+    // Small local models often stop short: ask for more new sections until the post is long enough
+    const fence = (t) => t.replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/, "").trim();
+    for (let round = 0; round < 3 && words(out) < job.minWords; round++) {
+      const missing = job.minWords - words(out);
+      const plain = out.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 6000);
+      log(`the AI writer reached ${words(out)} words; asking for about ${missing + 80} more`);
+      let more = fence(await ask(`You are a careful blog editor improving thin WordPress posts for SEO.\n${RULES}`, `This blog post is too short: it has ${words(out)} words and needs at least ${job.minWords}.\n\nTitle: ${title}\n\nThe post so far (plain text):\n${plain}\n\nWrite about ${missing + 80} words of NEW sections to add at the end: each with an <h2> or <h3> heading and paragraphs or a list. Cover aspects the post does not cover yet (practical steps, examples of how to apply it, common mistakes, a checklist). Do not repeat what is already there.\nUse only these tags: h2, h3, p, ul, ol, li, strong, em. No links, no images.\n\nReply with the new HTML sections only, no explanation, no code fences.`, "medium"));
+      if (/<\s*(script|iframe|style|object|embed|form|a|img)\b|\son\w+\s*=|javascript:/i.test(more)) continue;
+      if (/<!--\s*wp:/.test(out)) more = more.replace(/<(h[23])>([\s\S]*?)<\/\1>/gi, (_m, h, t) => `<!-- wp:heading${h === "h3" ? ' {"level":3}' : ""} --><${h} class="wp-block-heading">${t}</${h}><!-- /wp:heading -->`).replace(/<p>([\s\S]*?)<\/p>/gi, "<!-- wp:paragraph --><p>$1</p><!-- /wp:paragraph -->").replace(/<(ul|ol)>([\s\S]*?)<\/\1>/gi, (_m, l, t) => `<!-- wp:list${l === "ol" ? ' {"ordered":true}' : ""} --><${l}>${t}</${l}><!-- /wp:list -->`);
+      if (words(more) > 20) out = `${out}\n${more}`;
+    }
     if (/<\s*(script|iframe|style|object|embed|form)\b|\son\w+\s*=|javascript:/i.test(out)) throw new Error("The AI writer's text contained code. Not saving it.");
     const missingLinks = attrs(html, "a", "href").filter((h) => !out.includes(h));
     const missingImgs = attrs(html, "img", "src").filter((h) => !out.includes(h));
