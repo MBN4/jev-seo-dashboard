@@ -4,6 +4,7 @@ name: auditpilot-wp-test
 services:
   db:
     image: mirror.gcr.io/library/mariadb:11
+    restart: unless-stopped
     environment:
       MARIADB_DATABASE: wordpress
       MARIADB_USER: wordpress
@@ -16,6 +17,7 @@ services:
       retries: 40
   wordpress:
     image: mirror.gcr.io/library/wordpress:7-php8.3-apache
+    restart: unless-stopped
     depends_on: { db: { condition: service_healthy } }
     ports: ["127.0.0.1:${WP_TEST_PORT:-8088}:80"]
     environment: &wpenv

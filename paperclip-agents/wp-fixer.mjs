@@ -149,7 +149,14 @@ async function pc(path, init = {}) {
 
 async function wp(site, path, init = {}) {
   const auth = Buffer.from(`${env.WP_USERNAME}:${env.WP_APP_PASSWORD}`).toString("base64");
-  const res = await fetch(new URL(path, site), { ...init, headers: { "Content-Type": "application/json", Authorization: `Basic ${auth}`, ...(init.headers || {}) } });
+  let res;
+  try {
+    res = await fetch(new URL(path, site), { ...init, headers: { "Content-Type": "application/json", Authorization: `Basic ${auth}`, ...(init.headers || {}) } });
+  } catch (e) {
+    const code = e?.cause?.code || e?.code || "";
+    const why = code === "ECONNREFUSED" ? "nothing is answering there" : code === "ENOTFOUND" ? "that address does not exist" : /TIMEDOUT/.test(code) ? "it did not answer in time" : e?.cause?.message || e.message;
+    throw new Error(`Cannot reach WordPress at ${site} (${why}). Is the blog running and the address right? Then press Try again.`);
+  }
   const text = await res.text();
   const body = text ? JSON.parse(text) : null;
   if (!res.ok) throw Object.assign(new Error(`WordPress ${init.method || "GET"} ${path}: ${res.status} ${body?.message || text.slice(0, 200)}`), { status: res.status, code: body?.code });
