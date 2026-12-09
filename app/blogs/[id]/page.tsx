@@ -416,7 +416,7 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
               {busy === "audit" ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} Audit now
             </Button>
             <Button onClick={send} disabled={busy !== null || !paperclip.configured || toSend.length === 0} title={paperclip.configured ? undefined : "Set up Paperclip in Settings first"}>
-              {busy === "send" ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Send {toSend.length} to Paperclip
+              {busy === "send" ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />} {toSend.length ? `Fix ${toSend.length} now` : "Nothing new to fix"}
             </Button>
           </div>
         }
@@ -478,6 +478,36 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
               </div>
             ))}
           </div>
+          {(() => {
+            const waitingCheck = issues.filter((i) => liveSent(i) && sent[i.key].status === "done").length;
+            const toApproveAll = issues.filter((i) => i.requiresApproval && !approvals[i.key] && !liveSent(i)).length;
+            if (!waitingCheck && !toSend.length && !toApproveAll) return null;
+            return (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-brand/40 bg-brand-soft/30 p-4">
+                <Zap className="size-5 shrink-0 text-brand" />
+                <div className="min-w-0 flex-1 text-sm">
+                  <p className="font-semibold">
+                    {toSend.length ? `${toSend.length} issue${toSend.length === 1 ? "" : "s"} can be fixed now.` : waitingCheck ? `The agents fixed ${waitingCheck} issue${waitingCheck === 1 ? "" : "s"}.` : "Deletions are waiting for your approval."}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {toSend.length ? "Press Fix to hand them to the agents. " : ""}
+                    {waitingCheck ? "Press Check fixes so AuditPilot re-audits the blog and confirms them (otherwise it checks at the next daily audit). " : ""}
+                    {toApproveAll ? `${toApproveAll} deletion${toApproveAll === 1 ? "" : "s"} need your tick first (Waiting for your approval below).` : ""}
+                  </p>
+                </div>
+                {toSend.length > 0 && (
+                  <Button onClick={send} disabled={busy !== null || !paperclip.configured}>
+                    {busy === "send" ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />} Fix {toSend.length} now
+                  </Button>
+                )}
+                {waitingCheck > 0 && (
+                  <Button variant={toSend.length ? "outline" : "default"} onClick={runAudit} disabled={busy !== null}>
+                    {busy === "audit" ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />} Check fixes
+                  </Button>
+                )}
+              </div>
+            );
+          })()}
           <FullAuditCard full={audit.full ?? null} adviceCount={issues.filter((i) => i.advice).length} fixCount={issues.filter((i) => !i.advice && i.check.startsWith("full_")).length} />
           {audit.notes.map((n) => (
             <p key={n} className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft/50 p-3 text-sm text-warning-ink"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {n}</p>
