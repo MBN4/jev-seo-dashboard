@@ -9,14 +9,21 @@
  *   - each role may only run its own actions (FIXER_ROLE);
  *   - deletions run only when AuditPilot marked them approved, and images are re-checked as unused
  *     immediately before deletion; posts go to the trash (recoverable), not deleted outright;
- *   - "manual" tasks (e.g. expanding thin content) are handed to a person with a Done / Won't do
- *     card in Paperclip, never faked.
+ *   - writing tasks (thin content, duplicate titles, missing meta descriptions) are done by the AI
+ *     writer when one is set up (Claude, through the Anthropic SDK). It only reworks what the post
+ *     already says: it must not invent facts, numbers, quotes or names, and its output is checked
+ *     (all existing links and images kept, no scripts, enough words) before it is saved. WordPress
+ *     keeps the old version under Revisions. Without a writer, the task goes to a person with a
+ *     Done / Won't do card in Paperclip, never faked.
  *
  * Environment (Paperclip injects PAPERCLIP_*; set the rest in the agent's adapter env / secrets):
  *   PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_AGENT_ID, PAPERCLIP_RUN_ID
  *   FIXER_ROLE=Content|Media|Technical
  *   WP_USERNAME, WP_APP_PASSWORD   WordPress user + application password
  *   WP_ALLOWED_SITES               comma-separated blog base URLs this agent may change
+ *   ANTHROPIC_API_KEY (optional)   turns on the AI writer; `ant auth login` on this computer works too
+ *   AI_WRITER=off (optional)       never use the AI writer, always ask a person
+ *   WRITER_MODEL (optional)        default claude-opus-5-5
  */
 
 const env = process.env;
@@ -28,6 +35,8 @@ const ACTIONS = {
   Media: ["set_alt_text", "delete_media", "manual"],
   Technical: ["replace_link", "manual"],
 };
+
+const WRITER_MODEL = env.WRITER_MODEL || "claude-opus-5-5";
 
 function log(...a) {
   console.log(`[wp-fixer ${ROLE}]`, ...a);
@@ -131,7 +140,7 @@ async function wp(site, path, init = {}) {
   const res = await fetch(new URL(path, site), { ...init, headers: { "Content-Type": "application/json", Authorization: `Basic ${auth}`, ...(init.headers || {}) } });
   const text = await res.text();
   const body = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new Error(`WordPress ${init.method || "GET"} ${path}: ${res.status} ${body?.message || text.slice(0, 200)}`);
+  if (!res.ok) throw Object.assign(new Error(`WordPress ${init.method || "GET"} ${path}: ${res.status} ${body?.message || text.slice(0, 200)}`), { status: res.status, code: body?.code });
   return body;
 }
 
@@ -167,13 +176,26 @@ async function apply(fix) {
     }
     case "delete_post": {
       if (fix.approved !== true) throw new Error("Deletion was not approved in AuditPilot. Not deleting.");
-      await wp(site, `wp-json/wp/v2/${kind(fix.postType)}/${fix.postId}`, { method: "DELETE" }); // to the trash
+      try {
+        await wp(site, `wp-json/wp/v2/${kind(fix.postType)}/${fix.postId}`, { method: "DELETE" }); // to the trash
+      } catch (e) {
+        // Already done (for example by an earlier run): not an error
+        if (e.status === 410 || e.code === "rest_already_trashed") return `${fix.postType} ${fix.postId} was already in the Trash.`;
+        if (e.status === 404) return `${fix.postType} ${fix.postId} is already gone.`;
+        throw e;
+      }
       return `Moved ${fix.postType} ${fix.postId} to the trash (restorable from WordPress → Trash).`;
     }
     case "delete_term": {
       if (fix.approved !== true) throw new Error("Deletion was not approved in AuditPilot. Not deleting.");
       const tax = fix.taxonomy === "category" ? "categories" : "tags";
-      const term = await wp(site, `wp-json/wp/v2/${tax}/${fix.termId}`);
+      let term;
+      try {
+        term = await wp(site, `wp-json/wp/v2/${tax}/${fix.termId}`);
+      } catch (e) {
+        if (e.status === 404) return `The ${fix.taxonomy === "category" ? "category" : "tag"} ${fix.termId} is already gone.`;
+        throw e;
+      }
       if (term.count > 0) throw new Error(`“${term.name}” now has ${term.count} post(s). Not deleting.`);
       await wp(site, `wp-json/wp/v2/${tax}/${fix.termId}?force=true`, { method: "DELETE" });
       return `Deleted the empty ${fix.taxonomy === "category" ? "category" : "tag"} “${term.name}”.`;
@@ -197,6 +219,114 @@ async function apply(fix) {
     default:
       throw new Error(`Unknown action ${fix.action}`);
   }
+}
+
+
+/* ------------------------------------------------------------------ AI writer ------------------------------------------------------------------ */
+
+class NoWriter extends Error {}
+
+let writer;
+/** { client, Anthropic } for the AI writer, or NoWriter when none is set up. */
+async function writerClient() {
+  if (env.AI_WRITER === "off") throw new NoWriter("The AI writer is switched off (AI_WRITER=off).");
+  if (writer) return writer;
+  let Anthropic;
+  try {
+    ({ default: Anthropic } = await import("@anthropic-ai/sdk"));
+  } catch {
+    throw new NoWriter("The Anthropic SDK is not installed next to this script (run npm install in the AuditPilot folder).");
+  }
+  try {
+    writer = { client: new Anthropic(), Anthropic };
+  } catch (e) {
+    throw new NoWriter(`No AI writer is set up (${e.message}). Add ANTHROPIC_API_KEY to the agents, or run \`ant auth login\` on this computer.`);
+  }
+  return writer;
+}
+
+/** One request to Claude; returns the text of the reply. */
+async function ask(system, prompt, effort) {
+  const { client: c, Anthropic } = await writerClient();
+  let res;
+  try {
+    res = await c.beta.messages.create({
+      model: WRITER_MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort },
+      system,
+      messages: [{ role: "user", content: prompt }],
+    });
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError) throw new NoWriter("The AI writer's API key was refused. Check ANTHROPIC_API_KEY.");
+    if (e instanceof Anthropic.PermissionDeniedError) throw new NoWriter(`The AI writer is not allowed to use ${WRITER_MODEL}.`);
+    if (/credentials|api key|apiKey|authToken/i.test(String(e?.message))) throw new NoWriter(`No AI writer is set up. Add ANTHROPIC_API_KEY to the agents, or run \`ant auth login\` on this computer.`);
+    throw e;
+  }
+  if (res.stop_reason === "refusal") throw new Error("The AI writer declined this one.");
+  if (res.stop_reason === "max_tokens") throw new Error("The AI writer's answer was cut off.");
+  return res.content.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+}
+
+const RULES = `Rules you must follow:
+- Only use facts that are already in the post, or general, widely known background on its topic.
+- Never invent statistics, numbers, percentages, studies, quotes, names of people, companies or customers, prices, dates, or first-hand stories.
+- Keep the post's voice and audience. Plain, helpful English. No filler, no hype.`;
+
+const words = (html) => html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+const attrs = (html, tag, attr) => [...html.matchAll(new RegExp(`<${tag}\\b[^>]*\\s${attr}=(["'])(.*?)\\1`, "gi"))].map((m) => m[2]);
+
+async function writeJob(fix) {
+  const job = fix.write;
+  const site = fix.site;
+  const base = `wp-json/wp/v2/${kind(job.postType)}/${job.postId}`;
+  const post = await wp(site, `${base}?context=edit&_fields=title,content,excerpt,link`);
+  const title = post.title?.raw ?? "";
+  const html = post.content?.raw ?? "";
+  if (job.kind === "expand") {
+    const before = words(html);
+    if (before >= job.minWords) return `“${title}” already has ${before} words. Nothing to add.`;
+    const prompt = `Expand this WordPress ${job.postType} to at least ${job.minWords} words (it has ${before} now).\n\nTitle: ${title}\n\nCurrent content (HTML):\n${html}\n\nKeep every existing sentence, link, image and heading (you may lightly smooth wording for flow). Add useful, specific sections that help the reader: explanations, practical steps, checklists, common mistakes. If the content uses WordPress block comments (<!-- wp:... -->), wrap new blocks the same way.\nUse only these tags: p, h2, h3, ul, ol, li, strong, em, a, blockquote, plus the existing images. Do not add new links.\n\nReply with the full new HTML content only, no explanation, no code fences.`;
+    let out = await ask(`You are a careful blog editor improving thin WordPress posts for SEO.\n${RULES}`, prompt, "medium");
+    out = out.replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/, "").trim();
+    if (/<\s*(script|iframe|style|object|embed|form)\b|\son\w+\s*=|javascript:/i.test(out)) throw new Error("The AI writer's text contained code. Not saving it.");
+    const missingLinks = attrs(html, "a", "href").filter((h) => !out.includes(h));
+    const missingImgs = attrs(html, "img", "src").filter((h) => !out.includes(h));
+    if (missingLinks.length || missingImgs.length) throw new Error(`The AI writer dropped ${missingLinks.length} link(s) and ${missingImgs.length} image(s). Not saving it.`);
+    const newLinks = attrs(out, "a", "href").filter((h) => !html.includes(h));
+    if (newLinks.length) throw new Error(`The AI writer added links that were not in the post (${newLinks.slice(0, 3).join(", ")}). Not saving it.`);
+    const after = words(out);
+    if (after < job.minWords * 0.9) throw new Error(`The AI writer only reached ${after} words (target ${job.minWords}). Not saving it.`);
+    await wp(site, base, { method: "POST", body: JSON.stringify({ content: out }) });
+    return `Expanded “${title}” from ${before} to ${after} words with the AI writer. The previous version is kept in WordPress → Revisions.`;
+  }
+  if (job.kind === "retitle") {
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 4000);
+    let next = "";
+    for (let i = 0; i < 2 && !next; i++) {
+      const t = (await ask(`You write clear, specific blog titles.\n${RULES}`, `This ${job.postType} has the same title as another post (“${job.otherTitle}”). Write a new title for it that is clearly different, describes what this post covers, and is at most 60 characters.\n\nCurrent title: ${title}\n\nPost text:\n${text}\n\nReply with the title only.`, "low")).split("\n")[0].replace(/^["“”']+|["“”']+$/g, "").trim();
+      if (t && t.length <= 70 && t.toLowerCase() !== job.otherTitle.trim().toLowerCase() && t.toLowerCase() !== title.trim().toLowerCase()) next = t;
+    }
+    if (!next) throw new Error("The AI writer did not come up with a usable title.");
+    await wp(site, base, { method: "POST", body: JSON.stringify({ title: next }) });
+    return `Renamed “${title}” to “${next}” with the AI writer (the other post keeps “${job.otherTitle}”).`;
+  }
+  if (job.kind === "meta") {
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 4000);
+    let value = "";
+    for (let i = 0; i < 2 && !value; i++) {
+      const t = (await ask(`You write Yoast SEO meta descriptions.\n${RULES}`, `Write a meta description for this ${job.postType}: 120 to 155 characters, one or two sentences, saying what the reader gets. No quotes around it.\n\nTitle: ${title}\n\nPost text:\n${text}\n\nReply with the description only.`, "low")).split("\n")[0].replace(/^["“”']+|["“”']+$/g, "").trim();
+      if (t.length >= 100 && t.length <= 160) value = t;
+    }
+    if (!value) throw new Error("The AI writer did not produce a description of the right length.");
+    await wp(site, base, { method: "POST", body: JSON.stringify({ meta: { _yoast_wpseo_metadesc: value } }) });
+    const check = await wp(site, `${base}?context=edit&_fields=meta`);
+    if (check.meta?._yoast_wpseo_metadesc !== value) throw new Error("The meta description did not save (is the AuditPilot Connector plugin active?).");
+    return `Set the Yoast meta description of “${title}” (written by the AI writer) to: “${value}”`;
+  }
+  throw new Error(`Unknown writing job ${job.kind}`);
 }
 
 async function main() {
@@ -242,8 +372,20 @@ async function main() {
       continue;
     }
     if (fix.action === "manual") {
-      await handBack(item.id, `✍️ This needs a person (or an AI writer agent): ${fix.task}`);
-      log(`${issue.identifier}: handed to a person`);
+      if (!fix.write) {
+        await handBack(item.id, `✍️ This needs a person: ${fix.task}`);
+        log(`${issue.identifier}: handed to a person`);
+        continue;
+      }
+      try {
+        const summary = await writeJob(fix);
+        await pc(`/api/issues/${item.id}`, { method: "PATCH", body: JSON.stringify({ status: "done", comment: `✅ ${summary}\n\nAuditPilot will confirm this on its next audit of the blog.` }) });
+        log(`${issue.identifier}: ${summary}`);
+      } catch (e) {
+        if (e instanceof NoWriter) await handBack(item.id, `✍️ This needs a person, or turn on the AI writer (${e.message}): ${fix.task}`);
+        else await handBack(item.id, `⚠️ Could not apply the fix: ${e.message}`);
+        log(`${issue.identifier}: ${e.message}`);
+      }
       continue;
     }
     try {

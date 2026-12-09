@@ -200,6 +200,8 @@ Click a card to open the full detail: before and after, the agent's report, a ti
 
 If Paperclip is not running, a yellow banner says so. History still shows the last known status, but approvals wait until Paperclip is started again (`npx paperclipai run` in its own terminal).
 
+**Needs you** shows why the agent stopped on each item. Fix the cause (for example turn on the AI writer, see [WORDPRESS.md](WORDPRESS.md#the-ai-writer)) and press **Try again**, or make the change yourself and press **Done**.
+
 On a blog's **What needs fixing** tab, issues are grouped by what happens next: **Waiting for your approval** (deletions, with *Approve all*), **Needs you**, **Ready to send**, **With the agents** and **Closed as won't do**.
 
 The filters show **To check** (fixed but not yet checked by you), **Checked**, and **Needs attention** (reopened, or waiting for a person). Issues that need a person also have **Done** / **Won't do** buttons here.

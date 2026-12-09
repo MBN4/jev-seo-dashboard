@@ -32,8 +32,8 @@ The Overview and blog pages read Paperclip's run records (`heartbeat-runs` and t
 | Meta description too short (under 70 characters) | P2 | Content | Writes a fuller one from the post |
 | Meta description duplicated on several posts | P2 | Content | Writes a unique one for each post |
 | Meta description doesn't match the post (shares no key words with the title) | P2 | Content | Writes one from the post |
-| Thin content (posts under 300 words, pages under 150) | P2 | Content | No. It goes to a person (a **Done / Won't do** card in Paperclip with the exact task) |
-| Duplicate post title | P2 | Content | No. It goes to a person |
+| Thin content (posts under 300 words, pages under 150) | P2 | Content | With the AI writer: expands the post to 600 words (300 for pages), keeping every existing sentence, link and image. Without it: goes to a person |
+| Duplicate post title | P2 | Content | With the AI writer: gives the post a new, distinct title. Without it: goes to a person |
 | Image without alt text, shown in a post | P2 | Media | Writes alt text from the image name |
 | Unused image (not in any post, page, featured image, gallery, site icon, logo or setting) | Weekly | Media | Deletes it permanently, **only after you approve** |
 | Empty category or tag | Weekly | Content | Deletes it, **only after you approve** |
@@ -46,7 +46,9 @@ Drafted descriptions are built from the post's own text and never copy another p
 - The Media agent re-checks that an image is still unused just before deleting it.
 - Posts go to the Trash (restorable for 30 days), not deleted outright.
 - Each agent may only run its own role's actions and only on the blogs in its `WP_ALLOWED_SITES`.
-- Content that needs writing (thin posts, duplicate titles) is never invented. It is handed to a person in Paperclip: the issue moves to review with a card that names the exact task. Do the task, then click **Done** (or **Won't do**) on the card. If you click Done but the problem is still there, the next audit reopens the issue and asks again.
+- Writing (thin posts, duplicate titles, descriptions that could not be drafted) is done by the **AI writer** when it is turned on (see below). The writer only reworks what the post already says and must not invent numbers, studies, quotes, names, prices or stories. Before anything is saved, the agent checks the result: every existing link and image is still there, no new links, no scripts or embeds, and enough words. Anything that fails a check is not saved and goes to a person with the reason. WordPress keeps the previous version under **Revisions**, so every change can be undone.
+- Without the AI writer, writing tasks go to a person: the issue moves to review with a card that names the exact task. Do the task, then click **Done** (or **Won't do**). If you click Done but the problem is still there, the next audit reopens the issue and asks again.
+- When an agent stops on an issue, the blog page shows its reason in **Needs you** (for example a refused WordPress password, or a blog missing from `WP_ALLOWED_SITES`). Fix the cause and press **Try again**: the issue goes back to the agent with the fix rebuilt from the latest audit.
 - AuditPilot, not the agent, decides when an issue is fixed. If an agent says "done" but the next audit still finds the problem, the issue is reopened.
 - WordPress application passwords are stored on the AuditPilot machine in `data/wordpress/secrets.json` (mode 600). The API never returns them. In Paperclip, the setup script stores the password as a company secret.
 
@@ -73,11 +75,20 @@ AuditPilot must run on a computer that can reach the blogs, such as your laptop 
 3. In **AuditPilot → Settings → Paperclip**, enter Paperclip's address. Then choose the company and one agent per role.
 4. On a blog page, approve any deletions you agree with, then press **Send to Paperclip**. Each issue shows its Paperclip number and live status. When the next audit confirms a fix, the status shows **Verified fixed**.
 
-### Scripted or AI agents
+### The AI writer
 
-The fixer agents in `paperclip-agents/wp-fixer.mjs` are plain scripts. They apply the exact fix AuditPilot wrote, with no AI and no cost. Tasks that need writing are handed back to a person.
+The fixer agents in `paperclip-agents/wp-fixer.mjs` apply the exact fix AuditPilot wrote, with no AI and no cost. For writing jobs they use Claude (model `claude-opus-5-5` by default, `WRITER_MODEL` to change it) through the Anthropic SDK, which is installed with AuditPilot. It costs a few cents per post on your Anthropic account.
 
-To have an AI write those, add a Claude Code agent in Paperclip (adapter `claude_local`, with an Anthropic API key stored as a Paperclip secret) to the Content role in AuditPilot. Each issue carries the full task and an `auditpilot-fix` JSON block. AuditPilot still verifies the result on the next audit.
+Turn it on with an Anthropic API key (create one at console.anthropic.com → API keys). The key is stored as a Paperclip secret and given to the three fixer agents; it is never written in plain text:
+
+```bash
+read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+PAPERCLIP_URL=http://127.0.0.1:3100 node paperclip-agents/add-writer.mjs --company <company id>
+```
+
+(`read -rs` waits for you to paste the key and shows nothing; press Enter after pasting.) Instead of a key, `ant auth login` on the computer that runs Paperclip also works. To turn the writer off: `node paperclip-agents/add-writer.mjs --company <id> --off`, or set `AI_WRITER=off` on the agents.
+
+Then press **Try again** on the writing items in **Needs you**. AuditPilot still verifies every result on the next audit, and you can check each change in **Fix History** (before and after).
 
 ## Local test environment
 

@@ -56,7 +56,16 @@ export type WpAction =
   | { action: "replace_link"; postId: number; postType: "post" | "page"; from: string; to: string | null }
   | { action: "delete_term"; taxonomy: "category" | "post_tag"; termId: number }
   | { action: "delete_post"; postId: number; postType: "post" | "page" }
-  | { action: "manual"; task: string };
+  | { action: "manual"; task: string; write?: WpWriteJob };
+
+/**
+ * A writing job an AI writer agent can do (when the agents have one); without a writer the task
+ * goes to a person. Never invent facts: the writer only reworks what the post already says.
+ */
+export type WpWriteJob =
+  | { kind: "expand"; postId: number; postType: "post" | "page"; minWords: number }
+  | { kind: "retitle"; postId: number; postType: "post" | "page"; otherTitle: string }
+  | { kind: "meta"; postId: number; postType: "post" | "page" };
 
 export interface WpIssue {
   /** Stable across audits: check + object */
@@ -200,17 +209,17 @@ export function runWpChecks(d: WpData): WpIssue[] {
     if (sample.has(p.id)) continue;
     const words = wordCount(p.content);
     const min = p.type === "post" ? 300 : 150;
-    if (words < min) add("thin_content", obj(p), `Only ${words} words of text (aim for at least ${min === 300 ? "600" : "300"}).`, "Expand it with useful, specific detail, or merge it into a related post.", { action: "manual", task: `Expand “${p.title}” from ${words} to at least ${min === 300 ? 600 : 300} words of useful content, or merge it into a related post and redirect.` });
+    if (words < min) add("thin_content", obj(p), `Only ${words} words of text (aim for at least ${min === 300 ? "600" : "300"}).`, "Expand it with useful, specific detail, or merge it into a related post.", { action: "manual", task: `Expand “${p.title}” from ${words} to at least ${min === 300 ? 600 : 300} words of useful content, or merge it into a related post and redirect.`, write: { kind: "expand", postId: p.id, postType: p.type, minWords: min === 300 ? 600 : 300 } });
 
     if (!d.yoast) continue;
     const meta = (p.meta._yoast_wpseo_metadesc ?? "").trim();
     const draft = draftMeta(p, usedMeta);
     if (!meta) {
-      add("meta_missing", obj(p), "No meta description is set in Yoast.", "Add a 120–155 character description of what the post offers.", draft ? { action: "set_meta_description", postId: p.id, postType: p.type, value: draft } : { action: "manual", task: `Write a meta description for “${p.title}”.` }, { draft: Boolean(draft) });
+      add("meta_missing", obj(p), "No meta description is set in Yoast.", "Add a 120–155 character description of what the post offers.", draft ? { action: "set_meta_description", postId: p.id, postType: p.type, value: draft } : { action: "manual", task: `Write a meta description for “${p.title}”.`, write: { kind: "meta", postId: p.id, postType: p.type } }, { draft: Boolean(draft) });
     } else if (meta.length > 160) {
       add("meta_too_long", obj(p), `The description is ${meta.length} characters; Google shows about 155.`, "Shorten it so the key message fits.", { action: "set_meta_description", postId: p.id, postType: p.type, value: shortenMeta(meta) }, { draft: true });
     } else if (meta.length < 70) {
-      add("meta_too_short", obj(p), `The description is only ${meta.length} characters: “${meta}”.`, "Write a fuller 120–155 character description.", draft ? { action: "set_meta_description", postId: p.id, postType: p.type, value: draft } : { action: "manual", task: `Rewrite the meta description of “${p.title}”.` }, { draft: Boolean(draft) });
+      add("meta_too_short", obj(p), `The description is only ${meta.length} characters: “${meta}”.`, "Write a fuller 120–155 character description.", draft ? { action: "set_meta_description", postId: p.id, postType: p.type, value: draft } : { action: "manual", task: `Rewrite the meta description of “${p.title}”.`, write: { kind: "meta", postId: p.id, postType: p.type } }, { draft: Boolean(draft) });
     } else {
       // Off-topic: shares no meaningful word with the title or the opening text
       // Off-topic: no key word in common with the title, and few with the opening text
@@ -218,7 +227,7 @@ export function runWpChecks(d: WpData): WpIssue[] {
       const titleK = keywords(p.title);
       const ctx = keywords(p.title + " " + textOf(p.content).slice(0, 800));
       const shared = [...k].filter((w) => ctx.has(w)).length;
-      if (k.size >= 3 && ![...k].some((w) => titleK.has(w)) && shared / k.size < 0.34) add("meta_off_topic", obj(p), `The description (“${meta.slice(0, 90)}${meta.length > 90 ? "…" : ""}”) shares no key words with the post.`, "Rewrite it to describe this post.", draft ? { action: "set_meta_description", postId: p.id, postType: p.type, value: draft } : { action: "manual", task: `Rewrite the meta description of “${p.title}” to match the post.` }, { draft: Boolean(draft) });
+      if (k.size >= 3 && ![...k].some((w) => titleK.has(w)) && shared / k.size < 0.34) add("meta_off_topic", obj(p), `The description (“${meta.slice(0, 90)}${meta.length > 90 ? "…" : ""}”) shares no key words with the post.`, "Rewrite it to describe this post.", draft ? { action: "set_meta_description", postId: p.id, postType: p.type, value: draft } : { action: "manual", task: `Rewrite the meta description of “${p.title}” to match the post.`, write: { kind: "meta", postId: p.id, postType: p.type } }, { draft: Boolean(draft) });
     }
   }
 
@@ -240,11 +249,11 @@ export function runWpChecks(d: WpData): WpIssue[] {
           continue;
         }
         const draft = draftMeta(p, usedMeta);
-        add("meta_duplicate", obj(p), `Same description as “${g[0].title}”${g.length > 2 ? ` and ${g.length - 2} other(s)` : ""}.`, "Give this post its own description.", draft ? { action: "set_meta_description", postId: p.id, postType: p.type, value: draft } : { action: "manual", task: `Write a unique meta description for “${p.title}”.` }, { draft: Boolean(draft) });
+        add("meta_duplicate", obj(p), `Same description as “${g[0].title}”${g.length > 2 ? ` and ${g.length - 2} other(s)` : ""}.`, "Give this post its own description.", draft ? { action: "set_meta_description", postId: p.id, postType: p.type, value: draft } : { action: "manual", task: `Write a unique meta description for “${p.title}”.`, write: { kind: "meta", postId: p.id, postType: p.type } }, { draft: Boolean(draft) });
       }
     }
   for (const g of group(live.filter((p) => !sample.has(p.id)), (p) => p.title.trim().toLowerCase()))
-    for (const p of g.slice(1)) add("title_duplicate", obj(p), `Same title as ${g[0].link}.`, "Give it a distinct title (or merge the two posts).", { action: "manual", task: `Rename “${p.title}” (post ${p.id}) so it differs from ${g[0].link}, or merge them and redirect.` });
+    for (const p of g.slice(1)) add("title_duplicate", obj(p), `Same title as ${g[0].link}.`, "Give it a distinct title (or merge the two posts).", { action: "manual", task: `Rename “${p.title}” (post ${p.id}) so it differs from ${g[0].link}, or merge them and redirect.`, write: { kind: "retitle", postId: p.id, postType: p.type, otherTitle: g[0].title } });
 
   // Broken internal links
   const known = new Set([...d.posts.map((p) => norm(p.link)), ...d.terms.map((t) => norm(t.link)), norm(d.siteUrl)]);

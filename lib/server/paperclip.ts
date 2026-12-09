@@ -37,6 +37,8 @@ interface Sent {
   summary?: { text: string; at: string; agentId: string | null };
   /** Paperclip's status the last time AuditPilot could ask (shown while Paperclip is offline). */
   lastStatus?: string;
+  /** Why the agent handed the issue to a person (its latest ✍️ / ⚠️ / ⛔ comment). */
+  handBack?: { text: string; at: string };
   /** An admin looked at the fix in AuditPilot. */
   review?: { at: string; verdict: "ok" | "wrong"; note?: string };
 }
@@ -227,21 +229,55 @@ export async function sendToPaperclip(siteId: string, keys: string[] | null, dep
 export async function sentStatus(siteId: string, deps: PcDeps = {}) {
   const store = read();
   const entries = Object.entries(store.sent).filter(([, s]) => s.siteId === siteId);
-  const out: Record<string, { identifier: string | null; paperclipId: string; status: string; closedAt?: string; url: string }> = {};
+  const out: Record<string, { identifier: string | null; paperclipId: string; status: string; closedAt?: string; url: string; reason: string | null }> = {};
   await Promise.all(
     entries.map(async ([id, s]) => {
       let status = "unknown";
       try {
         status = (await pc<{ status: string }>(`/api/issues/${s.paperclipId}`, {}, deps)).status;
         s.lastStatus = status;
+        if (status === "in_review" || status === "blocked") s.handBack = (await handBackReason(s.paperclipId, deps)) ?? s.handBack;
+        else delete s.handBack;
       } catch {
         status = "unreachable";
       }
-      out[id.split("|").slice(1).join("|")] = { identifier: s.identifier, paperclipId: s.paperclipId, status, closedAt: s.closedAt, url: `${store.settings.url}/issues/${s.identifier ?? s.paperclipId}` };
+      out[id.split("|").slice(1).join("|")] = { identifier: s.identifier, paperclipId: s.paperclipId, status, closedAt: s.closedAt, url: `${store.settings.url}/issues/${s.identifier ?? s.paperclipId}`, reason: s.handBack?.text ?? null };
     }),
   );
   write(store);
   return out;
+}
+
+
+/** The agent's latest hand-back comment on an issue, as plain text (why it needs a person). */
+async function handBackReason(paperclipId: string, deps: PcDeps): Promise<{ text: string; at: string } | null> {
+  const raw = await pc<unknown>(`/api/issues/${paperclipId}/comments`, {}, deps).catch(() => null);
+  const list = (Array.isArray(raw) ? raw : ((raw as { items?: unknown[] })?.items ?? [])) as Array<{ body?: string; authorAgentId?: string | null; createdAt?: string }>;
+  const c = list.filter((x) => x.authorAgentId && /^(✍️|⚠️ Could not|⛔)/.test(x.body ?? "")).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+  if (!c?.body) return null;
+  const text = c.body.replace(/^(✍️|⚠️|⛔)\s*/u, "").replace(/\n\nWhen it is done, click \*\*Done\*\* on the card\.[\s\S]*$/, "").replace(/\n\n\(Could not move it to review:[\s\S]*$/, "").trim();
+  return { text: text.slice(0, 1200), at: c.createdAt ?? "" };
+}
+
+/**
+ * "Try again": give a stuck issue back to its agent, with the fix rebuilt from the latest audit
+ * (so a later approval, or a writing job the agents can now do, is included).
+ */
+export async function retryFix(siteId: string, key: string, deps: PcDeps = {}) {
+  const { store, s } = sentFor(siteId, key);
+  const site = getWpSite(siteId);
+  const issue = latestWpAudit(siteId)?.issues.find((i) => i.key === key);
+  if (!site || !issue) throw new PaperclipError(409, "The latest audit no longer finds this problem, so it may already be fixed. Press Audit now to confirm.");
+  if (issue.requiresApproval && !approvalsFor(siteId)[key]) throw new PaperclipError(409, "Approve the deletion first.");
+  await pc(`/api/issues/${s.paperclipId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status: "todo", description: issueMarkdown(issue, site, approvalsFor(siteId)[key]?.approvedAt ?? null), comment: "🔁 An admin asked the agent to try again from AuditPilot." }),
+  }, deps);
+  s.issue = snapshot(issue);
+  s.lastStatus = "todo";
+  delete s.handBack;
+  write(store);
+  return { retried: true };
 }
 
 /**
@@ -451,6 +487,8 @@ export interface FixHistoryEntry {
   verifiedAt: string | null;
   reopenedAt: string | null;
   review: Sent["review"] | null;
+  /** Why it needs a person, in the agent's words. */
+  reason: string | null;
   /** Where the issue stands, in one word. */
   state: "verified" | "fixed" | "reopened" | "needs_person" | "wont_do" | "in_progress" | "queued";
 }
@@ -522,12 +560,19 @@ export async function fixHistory(siteId: string | null, deps: PcDeps = {}): Prom
               : status === "in_progress" || lv?.working
                 ? "in_progress"
                 : "queued";
+    if (state === "needs_person" && !s.handBack && online) {
+      const r = await handBackReason(s.paperclipId, deps);
+      if (r) {
+        s.handBack = r;
+        changed = true;
+      }
+    }
     out.push({
       key, identifier: s.identifier, url: `${url}/issues/${s.identifier ?? s.paperclipId}`, issue: s.issue ?? null,
       role: s.issue ? roleFor({ owner: WP_CHECKS[s.issue.check]?.owner ?? "Content", check: s.issue.check }) : null,
       status, sentAt: s.sentAt, fixedAt: s.summary?.at || null, summary: s.summary?.text ?? null,
       agent: s.summary?.agentId ? agents.get(s.summary.agentId) ?? null : null, lastRunMs: lv?.lastRunMs ?? null, lastRunId: lv?.lastRunId ?? null, siteId: s.siteId,
-      verifiedAt: s.closedAt ?? null, reopenedAt: s.reopenedAt ?? null, review: s.review ?? null, state,
+      verifiedAt: s.closedAt ?? null, reopenedAt: s.reopenedAt ?? null, review: s.review ?? null, reason: state === "needs_person" ? s.handBack?.text ?? null : null, state,
     });
   }
   if (changed) write(store);

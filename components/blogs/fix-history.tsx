@@ -305,6 +305,7 @@ function Card({ e, site, onOpen, onChanged }: { e: FixHistoryEntry; site?: strin
       <div className="mt-3">
         <BeforeAfter e={e} compact />
       </div>
+      {e.reason && <Reason text={e.reason} />}
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
         {e.agent ? (
@@ -323,22 +324,32 @@ function Card({ e, site, onOpen, onChanged }: { e: FixHistoryEntry; site?: strin
   );
 }
 
+function Reason({ text }: { text: string }) {
+  return (
+    <p className="mt-3 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning-soft/40 p-2.5 text-xs text-warning-ink">
+      <Hand className="mt-0.5 size-3.5 shrink-0" />
+      <span><b>Why the agent stopped:</b> {text}</span>
+    </p>
+  );
+}
+
 function Actions({ e, onChanged, big = false }: { e: FixHistoryEntry; onChanged: () => void; big?: boolean }) {
-  const [busy, setBusy] = useState<"ok" | "wrong" | "done" | "wont" | null>(null);
+  const [busy, setBusy] = useState<"ok" | "wrong" | "done" | "wont" | "retry" | null>(null);
   const [wrong, setWrong] = useState(false);
   const [note, setNote] = useState("");
   const size = big ? "default" : "sm";
-  const run = async (kind: "ok" | "wrong" | "done" | "wont") => {
+  const run = async (kind: "ok" | "wrong" | "done" | "wont" | "retry") => {
     setBusy(kind);
     try {
       if (kind === "ok" || kind === "wrong") await api.wpReview(e.siteId, e.key, kind, note || undefined);
+      else if (kind === "retry") await api.wpRetry(e.siteId, e.key);
       else await api.wpAnswer(e.siteId, e.key, kind);
       toast.success(
-        kind === "ok" ? "Checked. Marked as looks right." : kind === "wrong" ? `Reopened ${e.identifier ?? "the issue"}: a person will fix it.` : kind === "done" ? "Marked done. The next audit checks it." : "Closed as won't do.",
+        kind === "ok" ? "Checked. Marked as looks right." : kind === "wrong" ? `Reopened ${e.identifier ?? "the issue"}: a person will fix it.` : kind === "retry" ? "Given back to the agent." : kind === "done" ? "Marked done. The next audit checks it." : "Closed as won't do.",
       );
       setWrong(false);
       setNote("");
-      setTimeout(onChanged, kind === "done" || kind === "wont" ? 1500 : 0);
+      setTimeout(onChanged, kind === "done" || kind === "wont" || kind === "retry" ? 1500 : 0);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save");
     } finally {
@@ -349,7 +360,8 @@ function Actions({ e, onChanged, big = false }: { e: FixHistoryEntry; onChanged:
 
   if (e.state === "needs_person") {
     return (
-      <span className="flex gap-2">
+      <span className="flex flex-wrap justify-end gap-2">
+        <Button size={size} variant="outline" className="gap-1 border-brand/40 text-brand" disabled={busy !== null} onClick={() => void run("retry")}>{spin("retry") || <RotateCcw className="size-3.5" />} Try again</Button>
         <Button size={size} className="gap-1 bg-success text-white hover:bg-success/90" disabled={busy !== null} onClick={() => void run("done")}>{spin("done") || <CheckCircle2 className="size-3.5" />} I fixed it</Button>
         <Button size={size} variant="outline" disabled={busy !== null} onClick={() => void run("wont")}>{spin("wont")} Won&apos;t do</Button>
       </span>
@@ -409,6 +421,8 @@ function Detail({ e, site, online, onChanged }: { e: FixHistoryEntry; site?: str
       </SheetHeader>
       <div className="space-y-6 p-4">
         <BeforeAfter e={e} />
+
+        {e.reason && <Reason text={e.reason} />}
 
         {e.summary && (
           <div className="rounded-xl border bg-muted/30 p-3">

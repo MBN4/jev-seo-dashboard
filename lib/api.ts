@@ -27,7 +27,7 @@ export interface WpLive {
   sites: Array<{ id: string; name: string; url: string; autoFix: boolean; auditingSince: string | null; lastAuditAt: string | null; nextAuditAt: string; open: number; sent: number; working: number; verified: number }>;
   activity: BlogActivity[];
 }
-export interface PcSent { identifier: string | null; paperclipId: string; status: string; closedAt?: string; url: string }
+export interface PcSent { identifier: string | null; paperclipId: string; status: string; closedAt?: string; url: string; reason: string | null }
 export interface WpSiteView {
   site: WpSite & { autoFix: boolean };
   nextAuditAt: string;
@@ -206,6 +206,7 @@ export const api = {
   wpHistoryAll: () => request<FixHistoryData & { sites: Record<string, { name: string; url: string }> }>(`/api/wordpress/history`),
   pcRunLog: (runId: string) => request<{ lines: string[] }>(`/api/paperclip/runs/${enc(runId)}/log`),
   wpReview: (id: string, key: string, verdict: "ok" | "wrong", note?: string) => request<{ review: FixHistoryEntry["review"] }>(`/api/wordpress/sites/${enc(id)}/history`, { method: "POST", body: JSON.stringify({ key, verdict, note }) }),
+  wpRetry: (id: string, key: string) => request<{ retried: boolean }>(`/api/wordpress/sites/${enc(id)}/retry`, { method: "POST", body: JSON.stringify({ key }) }),
   wpAnswer: (id: string, key: string, answer: "done" | "wont") => request<{ answered: string }>(`/api/wordpress/sites/${enc(id)}/answer`, { method: "POST", body: JSON.stringify({ key, answer }) }),
   wpLive: () => request<WpLive>(`/api/wordpress/live`),
   wpUpdate: (id: string, body: { autoFix?: boolean; name?: string }) => request<{ site: WpSite & { autoFix: boolean } }>(`/api/wordpress/sites/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }),

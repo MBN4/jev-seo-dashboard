@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeSandbox } from "../helpers";
 import { draftMeta, normMeta, runWpChecks, type WpData, type WpPost } from "@/lib/wp-checks";
 import { addWpSite, approvalsFor, auditWpSite, latestWpAudit, listWpSites, setApprovals } from "@/lib/server/wordpress";
-import { answerHandBack, fixHistory, reviewFix, logLines, paperclipLive, paperclipSettings, reconcileWithAudit, roleFor, savePaperclipSettings, sendToPaperclip } from "@/lib/server/paperclip";
+import { answerHandBack, fixHistory, retryFix, sentStatus, reviewFix, logLines, paperclipLive, paperclipSettings, reconcileWithAudit, roleFor, savePaperclipSettings, sendToPaperclip } from "@/lib/server/paperclip";
 import { readActivity, runBlogAudit } from "@/lib/server/blog-pipeline";
 
 const SITE = "http://blog.test/clustox/";
@@ -55,6 +55,10 @@ describe("WordPress checks", () => {
     expect(by("image_unused").map((i) => i.object.id)).toEqual([10]);
     // the site icon counts as used (and needs no alt text); the image shown in a post does
     expect(by("image_alt_missing").map((i) => i.object.id)).toEqual([11]);
+  });
+
+  it("gives writing tasks a job the AI writer can do", () => {
+    expect(by("thin_content")[0].fix).toMatchObject({ action: "manual", write: { kind: "expand", postId: 5, postType: "post", minWords: 600 } });
   });
 
   it("requires approval only for deletions", () => {
@@ -285,5 +289,30 @@ describe("unreachable blog", () => {
       throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
     }) as unknown as typeof fetch;
     await expect(addWpSite({ url: "http://localhost:9/blog/", username: "admin", appPassword: "abcdabcdabcd" }, { fetcher: refused })).rejects.toThrow(/Cannot reach localhost:9: nothing is answering/);
+  });
+});
+
+describe("stuck issues: reason and try again", () => {
+  it("shows why the agent stopped and gives the issue back with a fresh fix", async () => {
+    const site = listWpSites()[0];
+    const all = await sentStatus(site.id, { fetcher: (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch });
+    const key = latestWpAudit(site.id)!.issues.find((i) => all[i.key] && !i.requiresApproval)!.key;
+    const pcId = all[key].paperclipId;
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    const fetcher = (async (input: string | URL, init?: RequestInit) => {
+      const u = new URL(String(input).replace(`/${pcId}`, "/iss-1"));
+      calls.push({ method: init?.method ?? "GET", path: u.pathname, body: init?.body ? JSON.parse(String(init.body)) : null });
+      const j = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+      if (u.pathname === "/api/issues/iss-1") return j({ id: "iss-1", status: "in_review" });
+      if (u.pathname === "/api/issues/iss-1/comments") return j([{ body: "⚠️ Could not apply the fix: WordPress POST wp-json/wp/v2/posts/1: 401 Sorry, you are not allowed\n\nWhen it is done, click **Done** on the card.", authorAgentId: "a-content", createdAt: "2026-12-08T11:00:00.000Z" }]);
+      return j({ ok: true });
+    }) as typeof fetch;
+    const st = await sentStatus(site.id, { fetcher });
+    expect(st[key]).toMatchObject({ status: "in_review", reason: "Could not apply the fix: WordPress POST wp-json/wp/v2/posts/1: 401 Sorry, you are not allowed" });
+
+    await retryFix(site.id, key, { fetcher });
+    const patch = calls.filter((c) => c.method === "PATCH" && c.path === "/api/issues/iss-1").at(-1)!;
+    expect(patch.body).toMatchObject({ status: "todo" });
+    expect(String((patch.body as { description: string }).description)).toContain("```auditpilot-fix");
   });
 });

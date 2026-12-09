@@ -171,7 +171,7 @@ function Journey({ sent, t, log }: { sent: PcSent; t?: Timing; log?: string[] })
   );
 }
 
-function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprove, onAnswer }: {
+function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprove, onAnswer, onRetry }: {
   i: WpIssue;
   sent?: PcSent;
   timing?: Timing;
@@ -181,13 +181,14 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
   onSelect: (v: boolean) => void;
   onApprove: (v: boolean) => void;
   onAnswer: (answer: "done" | "wont") => Promise<void>;
+  onRetry: () => Promise<void>;
 }) {
-  const [answering, setAnswering] = useState<"done" | "wont" | null>(null);
+  const [answering, setAnswering] = useState<"done" | "wont" | "retry" | null>(null);
   const needsPerson = Boolean(sent && !sent.closedAt && (sent.status === "in_review" || sent.status === "blocked"));
-  const answer = async (a: "done" | "wont") => {
+  const answer = async (a: "done" | "wont" | "retry") => {
     setAnswering(a);
     try {
-      await onAnswer(a);
+      await (a === "retry" ? onRetry() : onAnswer(a));
     } finally {
       setAnswering(null);
     }
@@ -203,6 +204,11 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
           <p className="truncate text-sm font-medium hover:underline">{i.object.title}</p>
           <p className="text-xs text-muted-foreground">{i.found}</p>
+          {needsPerson && sent?.reason && (
+            <p className="mt-1.5 flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning-soft/40 px-2 py-1 text-xs text-warning-ink">
+              <AlertTriangle className="mt-0.5 size-3 shrink-0" /> <span><b>Agent:</b> {sent.reason}</span>
+            </p>
+          )}
         </button>
         {i.requiresApproval && !live && (
           <label className={cn("flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs", approved ? "border-critical/40 bg-critical-soft text-critical" : "text-muted-foreground")}>
@@ -212,6 +218,9 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
         )}
         {needsPerson && (
           <span className="flex shrink-0 gap-1">
+            <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[0.7rem] text-brand" disabled={answering !== null} onClick={() => void answer("retry")} title="Give it back to the agent (for example after turning on the AI writer or fixing a setting).">
+              {answering === "retry" ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />} Try again
+            </Button>
             <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[0.7rem] text-success" disabled={answering !== null} onClick={() => void answer("done")} title="You made the change in WordPress. The next audit checks it.">
               {answering === "done" ? <Loader2 className="size-3 animate-spin" /> : <CheckCircle2 className="size-3" />} Done
             </Button>
@@ -224,7 +233,7 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
       </div>
       {open && (
         <div className="space-y-3 border-t bg-muted/20 px-4 py-3 pl-14">
-          {needsPerson && <p className="rounded-md border border-warning/30 bg-warning-soft/50 p-2 text-sm text-warning-ink">The agent cannot do this one. Make the change in WordPress (<b>Edit in WordPress</b> below), then press <b>Done</b>. The next audit checks it; if the problem is still there, it comes back. Press <b>Won&apos;t do</b> to close it.</p>}
+          {needsPerson && <p className="rounded-md border border-warning/30 bg-warning-soft/50 p-2 text-sm text-warning-ink">The agent stopped on this one{sent?.reason ? <> and said: <b>{sent.reason}</b></> : null}. Fix the cause and press <b>Try again</b>, or make the change in WordPress yourself (<b>Edit in WordPress</b> below) and press <b>Done</b>. Press <b>Won&apos;t do</b> to close it.</p>}
           {sent && <Journey sent={sent} t={timing} log={log} />}
           <p className="text-sm"><b>Do this:</b> {i.todo}</p>
           <FixLine fix={i.fix} />
@@ -277,6 +286,15 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
       setTimeout(reload, 1500);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not answer");
+    }
+  };
+  const retry = async (key: string) => {
+    try {
+      await api.wpRetry(id, key);
+      toast.success("Given back to the agent. Watch it in With the agents.");
+      setTimeout(reload, 1500);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not try again");
     }
   };
   const toggleAutoFix = async (v: boolean) => {
@@ -354,7 +372,7 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
       items: toApprove,
       action: toApprove.length > 1 ? <Button size="sm" variant="outline" className="h-8 border-critical/40 bg-background text-critical" onClick={() => void approve(toApprove.map((i) => i.key), true)}><Trash2 className="size-3.5" /> Approve all {toApprove.length}</Button> : undefined,
     },
-    { key: "you", title: "Needs you", icon: Hand, tone: "bg-warning-soft/60 text-warning-ink", hint: "Agents cannot do these (they need writing). Make the change in WordPress, then press Done.", items: shown.filter(personNeeded) },
+    { key: "you", title: "Needs you", icon: Hand, tone: "bg-warning-soft/60 text-warning-ink", hint: "The agent stopped on these. Its reason is shown on each one. Fix the cause and press Try again, or make the change yourself and press Done.", items: shown.filter(personNeeded) },
     {
       key: "ready", title: "Ready to send", icon: Send, tone: "bg-info-soft/60 text-info",
       hint: site.autoFix ? "These go to the agents at the next audit, or now with the Send button." : "Auto-fix is off: tick what you want fixed and press Send.",
@@ -493,6 +511,7 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
                             onSelect={(v) => select(i.key, v)}
                             onApprove={(v) => approve([i.key], v)}
                             onAnswer={(a) => answerCard(i.key, a)}
+                            onRetry={() => retry(i.key)}
                           />
                         ))}
                       </ul>
