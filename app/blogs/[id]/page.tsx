@@ -185,6 +185,8 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
 }) {
   const [answering, setAnswering] = useState<"done" | "wont" | "retry" | null>(null);
   const needsPerson = Boolean(sent && !sent.closedAt && (sent.status === "in_review" || sent.status === "blocked"));
+  // Sent but no agent has picked it up: let the admin wake the agent
+  const waiting = Boolean(sent && !sent.closedAt && !timing?.working && (sent.status === "todo" || sent.status === "backlog"));
   const answer = async (a: "done" | "wont" | "retry") => {
     setAnswering(a);
     try {
@@ -228,6 +230,11 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
               {answering === "wont" ? <Loader2 className="size-3 animate-spin" /> : null} Won&apos;t do
             </Button>
           </span>
+        )}
+        {waiting && (
+          <Button size="sm" variant="outline" className="h-6 shrink-0 gap-1 px-2 text-[0.7rem] text-brand" disabled={answering !== null} onClick={() => void answer("retry")} title="Wake the agent so it starts on this now.">
+            {answering === "retry" ? <Loader2 className="size-3 animate-spin" /> : <Zap className="size-3" />} Start now
+          </Button>
         )}
         {sent && <LiveChip sent={sent} t={timing} />}
       </div>
@@ -312,7 +319,7 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
   const retry = async (key: string) => {
     try {
       await api.wpRetry(id, key);
-      toast.success("Given back to the agent. Watch it in With the agents.");
+      toast.success("The agent was woken up. It should start in a few seconds.");
       setTimeout(reload, 1500);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not try again");
