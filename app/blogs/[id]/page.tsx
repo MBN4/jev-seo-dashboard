@@ -186,7 +186,7 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
   const [answering, setAnswering] = useState<"done" | "wont" | "retry" | null>(null);
   const needsPerson = Boolean(sent && !sent.closedAt && (sent.status === "in_review" || sent.status === "blocked"));
   // Sent but no agent has picked it up: let the admin wake the agent
-  const waiting = Boolean(sent && !sent.closedAt && !timing?.working && (sent.status === "todo" || sent.status === "backlog"));
+  const waiting = Boolean(sent && !sent.closedAt && !timing?.working && (sent.status === "todo" || sent.status === "backlog" || sent.status === "in_progress"));
   const answer = async (a: "done" | "wont" | "retry") => {
     setAnswering(a);
     try {
