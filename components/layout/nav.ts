@@ -1,4 +1,4 @@
-import { Newspaper, Radar, TrendingUp, CheckCheck, BadgeCheck, BarChart3, Bot, Table2, ClipboardList, FileText, Gauge, History, LayoutDashboard, ListChecks, PlusCircle, SearchCheck, Settings, Wrench } from "lucide-react";
+import { Newspaper, ShieldCheck, Radar, TrendingUp, CheckCheck, BadgeCheck, BarChart3, Bot, Table2, ClipboardList, FileText, Gauge, History, LayoutDashboard, ListChecks, PlusCircle, SearchCheck, Settings, Wrench } from "lucide-react";
 
 export type AuditTab = "overview" | "checklist" | "explorer" | "technical" | "extra" | "pages" | "ai" | "performance" | "recommendations" | "reports";
 
@@ -20,6 +20,7 @@ export const NAV: NavItem[] = [
   { label: "Progress", icon: CheckCheck, href: "/progress" },
   { label: "Search Console", icon: TrendingUp, href: "/search-console" },
   { label: "Blogs", icon: Newspaper, href: "/blogs" },
+  { label: "Fix History", icon: ShieldCheck, href: "/blogs/history" },
   { label: "Google Checklist", icon: BadgeCheck, tab: "checklist", fallback: "/google-checklist" },
   { label: "Site Explorer", icon: Table2, tab: "explorer", fallback: "/site-explorer" },
   { label: "Technical SEO", icon: Wrench, tab: "technical", fallback: "/technical" },
@@ -65,5 +66,6 @@ export function isActive(item: NavItem, pathname: string): boolean {
   if (item.href === "/") return pathname === "/";
   if (item.href === "/audits") return pathname === "/audits" || Boolean(ctx && (ctx.tab === null || ctx.tab === "overview" || ctx.tab === "progress"));
   if (item.href === "/reports") return pathname === "/reports" || ctx?.tab === "reports";
+  if (item.href === "/blogs") return pathname === "/blogs" || (pathname.startsWith("/blogs/") && !pathname.startsWith("/blogs/history"));
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }

@@ -188,11 +188,19 @@ The first day shows only what is open. Comparisons start from the second report.
 
 ### Fix history: check what the agents changed
 
-Open a blog and choose the **Fix history** tab. Every issue sent to Paperclip is listed, newest first, with:
+Choose **Fix History** in the sidebar to see the fixes for every blog in one place, or open a blog and choose its **Fix history** tab. Every issue sent to Paperclip is listed, newest first, grouped by day, with:
 
 - **what changed**, in the agent's own words (for example the new meta description, or which image was deleted);
 - **when**: sent to Paperclip, fixed (and by which agent, and how long it took), and verified by the next audit;
 - **your check**: press **Looks right** after looking at the change, or **Not right** to reopen it. You can add a note saying what is wrong. A fix you mark *not right* goes to a person rather than back to the agent, because the agent would only repeat the same change.
+
+- **before → after**: what the audit found and what the agent changed it to.
+
+Click a card to open the full detail: before and after, the agent's report, a timeline with exact dates and times, and the agent's own log.
+
+If Paperclip is not running, a yellow banner says so. History still shows the last known status, but approvals wait until Paperclip is started again (`npx paperclipai run` in its own terminal).
+
+On a blog's **What needs fixing** tab, issues are grouped by what happens next: **Waiting for your approval** (deletions, with *Approve all*), **Needs you**, **Ready to send**, **With the agents** and **Closed as won't do**.
 
 The filters show **To check** (fixed but not yet checked by you), **Checked**, and **Needs attention** (reopened, or waiting for a person). Issues that need a person also have **Done** / **Won't do** buttons here.
 

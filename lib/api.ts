@@ -7,6 +7,7 @@ import type { FixedIssue, IssueRecord, OpenIssue, Progress } from "@/lib/issue-p
 import type { WpAudit, WpSite } from "@/lib/server/wordpress";
 import type { FixHistoryEntry, LiveAgent, LiveIssue, SendResult, PaperclipSettings } from "@/lib/server/paperclip";
 export type { FixHistoryEntry };
+export interface FixHistoryData { online: boolean; url: string; entries: FixHistoryEntry[] }
 import type { BlogActivity } from "@/lib/server/blog-pipeline";
 import type { WP_CHECKS } from "@/lib/wp-checks";
 import type { GscAlert, MetricRow, SitemapInfo, kpis as gscKpis, opportunities as gscOpportunities, indexing as gscIndexing } from "@/lib/gsc-insights";
@@ -34,6 +35,8 @@ export interface WpSiteView {
   approvals: Record<string, { approvedAt: string }>;
   paperclip: {
     configured: boolean;
+    online: boolean;
+    url: string;
     sent: Record<string, PcSent>;
     timing: Record<string, LiveIssue>;
     agents: Array<{ name: string; role: string | null; issueKey: string | null; startedAt: string | null; log: string[] }>;
@@ -199,7 +202,9 @@ export const api = {
   wpSites: () => request<{ sites: WpSiteRow[] }>(`/api/wordpress`),
   wpSite: (id: string) => request<WpSiteView>(`/api/wordpress/sites/${enc(id)}`),
   wpAdd: (body: { name?: string; url: string; username: string; appPassword: string }) => request<{ site: WpSite }>(`/api/wordpress/sites`, { method: "POST", body: JSON.stringify(body) }),
-  wpHistory: (id: string) => request<{ entries: FixHistoryEntry[] }>(`/api/wordpress/sites/${enc(id)}/history`),
+  wpHistory: (id: string) => request<FixHistoryData>(`/api/wordpress/sites/${enc(id)}/history`),
+  wpHistoryAll: () => request<FixHistoryData & { sites: Record<string, { name: string; url: string }> }>(`/api/wordpress/history`),
+  pcRunLog: (runId: string) => request<{ lines: string[] }>(`/api/paperclip/runs/${enc(runId)}/log`),
   wpReview: (id: string, key: string, verdict: "ok" | "wrong", note?: string) => request<{ review: FixHistoryEntry["review"] }>(`/api/wordpress/sites/${enc(id)}/history`, { method: "POST", body: JSON.stringify({ key, verdict, note }) }),
   wpAnswer: (id: string, key: string, answer: "done" | "wont") => request<{ answered: string }>(`/api/wordpress/sites/${enc(id)}/answer`, { method: "POST", body: JSON.stringify({ key, answer }) }),
   wpLive: () => request<WpLive>(`/api/wordpress/live`),

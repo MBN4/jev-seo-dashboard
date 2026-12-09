@@ -15,7 +15,7 @@ export const GET = handle(async (_req: Request, ctx: RouteCtx<{ id: string }>) =
   const [sent, live] = pc.companyId ? await Promise.all([sentStatus(id).catch(() => ({})), paperclipLive().catch(() => null)]) : [{}, null];
   const timing = Object.fromEntries((live?.issues ?? []).filter((i) => i.siteId === id).map((i) => [i.key, i]));
   const agents = (live?.agents ?? []).filter((a) => a.current?.siteId === id).map((a) => ({ name: a.name, role: a.role, issueKey: a.current?.issueKey ?? null, startedAt: a.current?.startedAt ?? null, log: a.current?.log ?? [] }));
-  return json({ site: { ...site, autoFix: site.autoFix !== false }, nextAuditAt: nextWpAuditAt(id), audit: latestWpAudit(id), approvals: approvalsFor(id), paperclip: { configured: Boolean(pc.companyId), sent, timing, agents }, history: wpAuditHistory(id), checks: WP_CHECKS });
+  return json({ site: { ...site, autoFix: site.autoFix !== false }, nextAuditAt: nextWpAuditAt(id), audit: latestWpAudit(id), approvals: approvalsFor(id), paperclip: { configured: Boolean(pc.companyId), online: Boolean(live?.reachable), url: pc.url, sent, timing, agents }, history: wpAuditHistory(id), checks: WP_CHECKS });
 });
 
 /** PATCH /api/wordpress/sites/{id} {autoFix?, name?} -> change a blog's settings. */

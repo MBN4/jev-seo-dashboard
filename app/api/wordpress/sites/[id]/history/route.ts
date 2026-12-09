@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export const GET = handle(async (_req: Request, ctx: RouteCtx<{ id: string }>) => {
   const { id } = await ctx.params;
   if (!getWpSite(id)) return problem(404, "Blog not found.");
-  return json({ entries: await fixHistory(id) });
+  return json(await fixHistory(id));
 });
 
 /** POST /api/wordpress/sites/{id}/history { key, verdict: "ok" | "wrong", note? } -> record an admin's check; "wrong" reopens the issue in Paperclip. */

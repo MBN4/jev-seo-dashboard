@@ -4,10 +4,10 @@ import { use, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Bot, CheckCircle2, Clock, ExternalLink, Loader2, Pencil, RefreshCw, Send, ShieldAlert, Trash2, Zap } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, CheckCircle2, Clock, ExternalLink, Hand, ListTodo, Loader2, Pencil, RefreshCw, Send, ShieldAlert, ShieldCheck, Trash2, XCircle, Zap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FixHistory } from "@/components/blogs/fix-history";
+import { FixHistory, OfflineBanner } from "@/components/blogs/fix-history";
 import { AgentAvatar, Countdown, Elapsed, LogStream, span } from "@/components/blogs/live";
 import { EASE } from "@/components/motion/primitives";
 import { Button } from "@/components/ui/button";
@@ -293,7 +293,6 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
   const sendable = issues.filter(isSendable);
   const selection = picked ?? new Set(sendable.map((i) => i.key));
   const toSend = sendable.filter((i) => selection.has(i.key));
-  const awaiting = issues.filter((i) => i.requiresApproval && !approvals[i.key] && !(sent[i.key] && !sent[i.key].closedAt)).length;
   const shown = check ? byCheck.get(check) ?? [] : issues;
 
   const runAudit = async () => {
@@ -344,6 +343,27 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
     setPicked(s);
   };
 
+  const liveSent = (i: WpIssue) => Boolean(sent[i.key] && !sent[i.key].closedAt);
+  const personNeeded = (i: WpIssue) => liveSent(i) && (sent[i.key].status === "in_review" || sent[i.key].status === "blocked");
+  const closedWont = (i: WpIssue) => liveSent(i) && sent[i.key].status === "cancelled";
+  const toApprove = shown.filter((i) => i.requiresApproval && !approvals[i.key] && !liveSent(i));
+  const groups: Array<{ key: string; title: string; hint: string; icon: React.ComponentType<{ className?: string }>; tone: string; items: WpIssue[]; action?: React.ReactNode }> = [
+    {
+      key: "approve", title: "Waiting for your approval", icon: ShieldAlert, tone: "bg-critical-soft/50 text-critical",
+      hint: site.autoFix ? "Deletions. Tick Approve deletion and the agent deletes it right away. Nothing is deleted without your tick." : "Deletions. Tick Approve deletion, then send. Nothing is deleted without your tick.",
+      items: toApprove,
+      action: toApprove.length > 1 ? <Button size="sm" variant="outline" className="h-8 border-critical/40 bg-background text-critical" onClick={() => void approve(toApprove.map((i) => i.key), true)}><Trash2 className="size-3.5" /> Approve all {toApprove.length}</Button> : undefined,
+    },
+    { key: "you", title: "Needs you", icon: Hand, tone: "bg-warning-soft/60 text-warning-ink", hint: "Agents cannot do these (they need writing). Make the change in WordPress, then press Done.", items: shown.filter(personNeeded) },
+    {
+      key: "ready", title: "Ready to send", icon: Send, tone: "bg-info-soft/60 text-info",
+      hint: site.autoFix ? "These go to the agents at the next audit, or now with the Send button." : "Auto-fix is off: tick what you want fixed and press Send.",
+      items: shown.filter((i) => !liveSent(i) && (!i.requiresApproval || Boolean(approvals[i.key]))),
+    },
+    { key: "agents", title: "With the agents", icon: Bot, tone: "bg-brand-soft/50 text-brand", hint: "Being fixed, or fixed and waiting for the next audit to confirm. Details are in Fix history.", items: shown.filter((i) => liveSent(i) && !personNeeded(i) && !closedWont(i)) },
+    { key: "closed", title: "Closed as won't do", icon: XCircle, tone: "bg-muted/60 text-muted-foreground", hint: "You chose not to fix these.", items: shown.filter(closedWont) },
+  ];
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -391,6 +411,8 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
         )}
       </AnimatePresence>
 
+      {paperclip.configured && !paperclip.online && <OfflineBanner url={paperclip.url} />}
+
       {!paperclip.configured && (
         <div className="flex items-center gap-3 rounded-lg border bg-info-soft/50 p-3 text-sm">
           <Send className="size-4 text-info" />
@@ -419,22 +441,20 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
           {audit.notes.map((n) => (
             <p key={n} className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft/50 p-3 text-sm text-warning-ink"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {n}</p>
           ))}
-          {awaiting > 0 && (
-            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-critical/30 bg-critical-soft/40 p-3 text-sm">
-              <ShieldAlert className="size-4 text-critical" />
-              <p className="flex-1">{awaiting} deletion{awaiting === 1 ? "" : "s"} wait for your approval. Nothing is deleted until you tick <b>Approve deletion</b>.</p>
-            </div>
-          )}
 
           <Tabs value={tab} onValueChange={(v) => { setTab(v); window.history.replaceState(null, "", v === "history" ? "#history" : window.location.pathname); }}>
-            <TabsList>
-              <TabsTrigger value="fix">What needs fixing ({issues.length})</TabsTrigger>
-              <TabsTrigger value="history">Fix history ({Object.keys(sent).length})</TabsTrigger>
+            <TabsList className="h-auto w-full justify-start gap-1 rounded-2xl p-1.5 sm:w-auto">
+              <TabsTrigger value="fix" className="gap-2 rounded-xl px-4 py-2.5 text-sm data-[state=active]:shadow-md">
+                <ListTodo className="size-4" /> What needs fixing <span className="rounded-full bg-muted px-2 text-xs">{issues.length}</span>
+              </TabsTrigger>
+              <TabsTrigger value="history" className="gap-2 rounded-xl px-4 py-2.5 text-sm data-[state=active]:shadow-md">
+                <ShieldCheck className="size-4" /> Fix history <span className="rounded-full bg-muted px-2 text-xs">{Object.keys(sent).length}</span>
+              </TabsTrigger>
             </TabsList>
             <TabsContent value="fix" className="mt-4">
           <SectionCard
             title="What needs fixing"
-            description={`Checked ${formatDate(audit.at)}. Click an issue to see the exact fix. Ticked issues are sent to Paperclip.`}
+            description={`Checked ${formatDate(audit.at)}. Grouped by what happens next. Click any issue to see the exact fix.`}
           >
             <div className="mb-3 flex flex-wrap gap-2">
               <FilterChip active={check === null} onClick={() => setCheck(null)}>All {issues.length}</FilterChip>
@@ -448,22 +468,38 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
             {shown.length === 0 ? (
               <p className="flex items-center gap-2 py-6 text-sm text-success"><CheckCircle2 className="size-4" /> Nothing to fix. Well done.</p>
             ) : (
-              <ul className="-mx-4 -mb-4 border-t">
-                {shown.map((i) => (
-                  <IssueRow
-                    key={i.key}
-                    i={i}
-                    sent={sent[i.key]}
-                    timing={paperclip.timing[i.key]}
-                    log={logFor(i.key)}
-                    approved={Boolean(approvals[i.key])}
-                    selected={selection.has(i.key)}
-                    onSelect={(v) => select(i.key, v)}
-                    onApprove={(v) => approve([i.key], v)}
-                    onAnswer={(a) => answerCard(i.key, a)}
-                  />
-                ))}
-              </ul>
+              <div className="-mx-4 -mb-4 border-t">
+                {groups.map((g) =>
+                  g.items.length === 0 ? null : (
+                    <section key={g.key} className="border-b last:border-b-0">
+                      <header className={cn("flex flex-wrap items-center gap-3 px-4 py-3", g.tone)}>
+                        <span className="grid size-8 place-items-center rounded-full bg-background/70"><g.icon className="size-4" /></span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold">{g.title} <span className="ml-1 rounded-full bg-background/70 px-2 py-0.5 text-xs">{g.items.length}</span></p>
+                          <p className="text-xs opacity-80">{g.hint}</p>
+                        </div>
+                        {g.action}
+                      </header>
+                      <ul>
+                        {g.items.map((i) => (
+                          <IssueRow
+                            key={i.key}
+                            i={i}
+                            sent={sent[i.key]}
+                            timing={paperclip.timing[i.key]}
+                            log={logFor(i.key)}
+                            approved={Boolean(approvals[i.key])}
+                            selected={selection.has(i.key)}
+                            onSelect={(v) => select(i.key, v)}
+                            onApprove={(v) => approve([i.key], v)}
+                            onAnswer={(a) => answerCard(i.key, a)}
+                          />
+                        ))}
+                      </ul>
+                    </section>
+                  ),
+                )}
+              </div>
             )}
           </SectionCard>
             </TabsContent>

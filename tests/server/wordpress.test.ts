@@ -260,7 +260,7 @@ describe("fix history, answers and admin review", () => {
       return j({ ok: true });
     }) as typeof fetch;
 
-    const h = await fixHistory(site.id, { fetcher });
+    const h = (await fixHistory(site.id, { fetcher })).entries;
     const e = h.find((x) => x.key === key)!;
     expect(e).toMatchObject({ state: "verified", agent: "Content Fixer", summary: "Set the Yoast meta description of post 1 to: “x”", fixedAt: "2026-12-08T10:00:00.000Z" });
     expect(e.issue?.objectTitle).toBeTruthy();
@@ -273,7 +273,7 @@ describe("fix history, answers and admin review", () => {
     const patch = calls.filter((c) => c.method === "PATCH" && c.path === "/api/issues/iss-1").at(-1)!;
     expect(patch.body).toMatchObject({ reopen: true, status: "todo" });
     expect(String((patch.body as { comment: string }).comment)).toMatch(/^↩️ Reopened by an admin[\s\S]*Too vague/);
-    const after = (await fixHistory(site.id, { fetcher })).find((x) => x.key === key)!;
+    const after = (await fixHistory(site.id, { fetcher })).entries.find((x) => x.key === key)!;
     expect(after.verifiedAt).toBeNull();
     expect(after.review).toMatchObject({ verdict: "wrong", note: "Too vague" });
   });
