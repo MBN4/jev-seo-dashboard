@@ -107,6 +107,6 @@ describe("full SEO crawl mapped onto a blog", () => {
     // A private address cannot be crawled: say so instead of failing the blog audit
     const refused = await fullAuditForBlog({ url: "http://localhost:8088/clustox/" }, data([]), [], [], { latest: () => null, running: () => false, start: async () => { throw new Error("This address is private, local or reserved."); } });
     expect(refused.full).toBeNull();
-    expect(refused.notes[0]).toMatch(/only works on a public website/);
+    expect(refused.notes[0]).toMatch(/only runs on a public website/);
   });
 });

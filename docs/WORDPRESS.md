@@ -107,7 +107,13 @@ The fixer agents in `paperclip-agents/wp-fixer.mjs` apply the exact fix AuditPil
   ```
   Ollama starts by itself after installing. The agents find it at `http://127.0.0.1:11434` and pick `qwen2.5:3b` if it is installed, then `qwen2.5:7b`, then the first installed model. Set `OLLAMA_MODEL` on the agents to choose another (`qwen2.5:7b` writes better but needs about 5 GB of free memory and is slower).
 
-The agents use the first writer they find: an API key, then Claude Code, then Ollama. Set `AI_WRITER=ollama` (or `claude`, `api`, `off`) on the agents to choose one.
+  To make the agents use **only** Ollama (never Claude Code or a paid key), run this once while Paperclip is running:
+  ```bash
+  node paperclip-agents/add-writer.mjs --ollama
+  ```
+  Add `--model qwen2.5:7b` to choose the model.
+
+Without that, the agents use the first writer they find: an API key, then Claude Code, then Ollama. Set `AI_WRITER=ollama` (or `claude`, `api`, `off`) on the agents to choose one.
 
 1. **Claude Code with your claude.ai account (no API key).** Install it once on the computer that runs Paperclip and sign in:
    ```bash

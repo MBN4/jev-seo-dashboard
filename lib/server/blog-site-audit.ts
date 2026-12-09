@@ -69,7 +69,7 @@ export async function fullAuditForBlog(site: { url: string }, data: WpData, othe
       running = (deps.running ?? defaultRunning)(domain);
     } catch (e) {
       const msg = (e as Error).message;
-      notes.push(/private|local|loopback|internal|resolve|not allowed/i.test(msg) ? `The full SEO crawl only works on a public website, so it does not run for ${new URL(site.url).host}.` : `Could not start the full SEO crawl of ${new URL(site.url).host}: ${msg}`);
+      notes.push(/private|local|loopback|internal|resolve|not allowed|port/i.test(msg) ? `The full SEO crawl (Google checklist, Site Explorer, technical checks) only runs on a public website, so it is skipped for this test blog at ${new URL(site.url).host}. The WordPress checks below still run.` : `Could not start the full SEO crawl of ${new URL(site.url).host}: ${msg}`);
     }
   }
   if (!latest) {
