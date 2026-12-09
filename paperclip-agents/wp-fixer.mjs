@@ -433,30 +433,45 @@ async function writeJob(fix) {
   if (job.kind === "expand") {
     const before = words(html);
     if (before >= job.minWords) return `“${title}” already has ${before} words. Nothing to add.`;
-    const prompt = `Expand this WordPress ${job.postType} to at least ${job.minWords} words (it has ${before} now).\n\nTitle: ${title}\n\nCurrent content (HTML):\n${html}\n\nKeep every existing sentence, link, image and heading (you may lightly smooth wording for flow). Add useful, specific sections that help the reader: explanations, practical steps, checklists, common mistakes. If the content uses WordPress block comments (<!-- wp:... -->), wrap new blocks the same way.\nUse only these tags: p, h2, h3, ul, ol, li, strong, em, a, blockquote, plus the existing images. Do not add new links.\n\nReply with the full new HTML content only, no explanation, no code fences.`;
-    let out = await ask(`You are a careful blog editor improving thin WordPress posts for SEO.\n${RULES}`, prompt, "medium");
-    out = out.replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/, "").trim();
-    // Small local models often stop short: ask for more new sections until the post is long enough
+    // The original post is kept exactly as it is; the writer only adds new sections at the end.
+    // (Small local models are bad at rewriting a whole post without breaking or inventing links.)
+    const blocks = /<!--\s*wp:/.test(html);
     const fence = (t) => t.replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/, "").trim();
-    for (let round = 0; round < 3 && words(out) < job.minWords; round++) {
-      const missing = job.minWords - words(out);
-      const plain = out.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 6000);
-      log(`the AI writer reached ${words(out)} words; asking for about ${missing + 80} more`);
-      let more = fence(await ask(`You are a careful blog editor improving thin WordPress posts for SEO.\n${RULES}`, `This blog post is too short: it has ${words(out)} words and needs at least ${job.minWords}.\n\nTitle: ${title}\n\nThe post so far (plain text):\n${plain}\n\nWrite about ${missing + 80} words of NEW sections to add at the end: each with an <h2> or <h3> heading and paragraphs or a list. Cover aspects the post does not cover yet (practical steps, examples of how to apply it, common mistakes, a checklist). Do not repeat what is already there.\nUse only these tags: h2, h3, p, ul, ol, li, strong, em. No links, no images.\n\nReply with the new HTML sections only, no explanation, no code fences.`, "medium"));
-      if (/<\s*(script|iframe|style|object|embed|form|a|img)\b|\son\w+\s*=|javascript:/i.test(more)) continue;
-      if (/<!--\s*wp:/.test(out)) more = more.replace(/<(h[23])>([\s\S]*?)<\/\1>/gi, (_m, h, t) => `<!-- wp:heading${h === "h3" ? ' {"level":3}' : ""} --><${h} class="wp-block-heading">${t}</${h}><!-- /wp:heading -->`).replace(/<p>([\s\S]*?)<\/p>/gi, "<!-- wp:paragraph --><p>$1</p><!-- /wp:paragraph -->").replace(/<(ul|ol)>([\s\S]*?)<\/\1>/gi, (_m, l, t) => `<!-- wp:list${l === "ol" ? ' {"ordered":true}' : ""} --><${l}>${t}</${l}><!-- /wp:list -->`);
-      if (words(more) > 20) out = `${out}\n${more}`;
+    const clean = (t) =>
+      fence(t)
+        .replace(/<(script|style|iframe|object|embed|form|noscript)\b[\s\S]*?<\/\1>/gi, "") // drop code entirely
+        .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, "$1") // invented links: keep the words, drop the link
+        .replace(/<img\b[^>]*>/gi, "") // no invented images
+        .replace(/<(?!\/?(h2|h3|p|ul|ol|li|strong|em)\b)[^>]*>/gi, "") // only simple text tags
+        .replace(/<(h2|h3|p|ul|ol|li|strong|em)\b[^>]*>/gi, "<$1>") // no attributes (no on…= handlers)
+        .trim();
+    const asBlocks = (t) =>
+      t
+        .replace(/<(h[23])>([\s\S]*?)<\/\1>/gi, (_m, h, x) => `<!-- wp:heading${h === "h3" ? ' {"level":3}' : ""} --><${h} class="wp-block-heading">${x}</${h}><!-- /wp:heading -->`)
+        .replace(/<p>([\s\S]*?)<\/p>/gi, "<!-- wp:paragraph --><p>$1</p><!-- /wp:paragraph -->")
+        .replace(/<(ul|ol)>([\s\S]*?)<\/\1>/gi, (_m, l, x) => `<!-- wp:list${l === "ol" ? ' {"ordered":true}' : ""} --><${l}>${x}</${l}><!-- /wp:list -->`);
+    const plainOf = (t) => t.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    let added = "";
+    for (let round = 0; round < 5 && words(html) + words(added) < job.minWords; round++) {
+      const have = words(html) + words(added);
+      const need = job.minWords - have + 80;
+      log(`${round ? `the post has ${have} words; ` : ""}asking the AI writer for about ${need} words of new sections`);
+      const raw = await ask(
+        `You are a careful blog editor improving thin WordPress posts for SEO.\n${RULES}`,
+        `This blog ${job.postType} is too short: it has ${have} words and needs at least ${job.minWords}.\n\nTitle: ${title}\n\nThe ${job.postType} so far (plain text):\n${plainOf(html + added).slice(0, 6000)}\n\nWrite about ${need} words of NEW sections to add at the end. Each section has an <h2> or <h3> heading and paragraphs or a list. Cover what the post does not cover yet: why it matters, practical steps, how to apply it, common mistakes, a short checklist. Do not repeat what is already there. Stay on the topic of the title.\nUse only these tags: h2, h3, p, ul, ol, li, strong, em. No links. No images.\n\nReply with the new HTML sections only, no explanation, no code fences.`,
+        "medium",
+      );
+      const more = clean(raw);
+      if (words(more) < 20) continue;
+      added += `\n${blocks ? asBlocks(more) : more}`;
     }
-    if (/<\s*(script|iframe|style|object|embed|form)\b|\son\w+\s*=|javascript:/i.test(out)) throw new Error("The AI writer's text contained code. Not saving it.");
-    const missingLinks = attrs(html, "a", "href").filter((h) => !out.includes(h));
-    const missingImgs = attrs(html, "img", "src").filter((h) => !out.includes(h));
-    if (missingLinks.length || missingImgs.length) throw new Error(`The AI writer dropped ${missingLinks.length} link(s) and ${missingImgs.length} image(s). Not saving it.`);
-    const newLinks = attrs(out, "a", "href").filter((h) => !html.includes(h));
-    if (newLinks.length) throw new Error(`The AI writer added links that were not in the post (${newLinks.slice(0, 3).join(", ")}). Not saving it.`);
+    const out = `${html}${added}`;
     const after = words(out);
     if (after < job.minWords * 0.9) throw new Error(`The AI writer only reached ${after} words (target ${job.minWords}). Not saving it.`);
+    // Belt and braces: the original is untouched, so every link and image is still there and none were added
+    if (!out.startsWith(html) || attrs(added, "a", "href").length || attrs(added, "img", "src").length || /<\s*script\b|javascript:/i.test(added)) throw new Error("The new text did not pass the safety checks. Not saving it.");
     await wp(site, base, { method: "POST", body: JSON.stringify({ content: out }) });
-    return `Expanded “${title}” from ${before} to ${after} words with the AI writer${writerName()}. The previous version is kept in WordPress → Revisions.`;
+    return `Expanded “${title}” from ${before} to ${after} words with the AI writer${writerName()}: the original text was kept and new sections were added at the end. The previous version is kept in WordPress → Revisions.`;
   }
   if (job.kind === "retitle") {
     const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 4000);
