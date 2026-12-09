@@ -8,7 +8,7 @@ import { AlertTriangle, ArrowRight, Bot, Globe, Lightbulb, CheckCircle2, Clock, 
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FixHistory, OfflineBanner } from "@/components/blogs/fix-history";
-import { AgentAvatar, Countdown, Elapsed, LogStream, span } from "@/components/blogs/live";
+import { AgentAvatar, Countdown, Elapsed, LogStream, span, useNow } from "@/components/blogs/live";
 import { EASE } from "@/components/motion/primitives";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -129,6 +129,43 @@ function LiveChip({ sent, t }: { sent: PcSent; t?: Timing }) {
   );
 }
 
+/** A progress bar for an issue that is with the agents: waiting → working (estimated) → fixed → verified. */
+function FixProgress({ i, sent, t }: { i: WpIssue; sent: PcSent; t?: Timing }) {
+  const now = useNow(1000);
+  const writing = i.fix.action === "manual" && Boolean(i.fix.write);
+  const expected = (writing ? 240 : 30) * 1000;
+  let pct: number;
+  let label: string;
+  let moving = false;
+  if (sent.status === "done") {
+    pct = 92;
+    label = "Fixed. Press Check fixes (or wait for the next audit) to confirm it.";
+  } else if (t?.working) {
+    const ran = now - Date.parse(t.startedAt && Date.parse(t.startedAt) >= Date.parse(t.queuedFrom ?? t.sentAt) ? t.startedAt : t.queuedFrom ?? t.sentAt);
+    pct = Math.min(88, 20 + (68 * ran) / expected);
+    const left = expected - ran;
+    label = `${writing ? "Writing with the AI writer" : "Applying the fix"} · ${left > 15_000 ? `about ${span(left)} left` : "almost done"}`;
+    moving = true;
+  } else if (sent.status === "in_progress") {
+    pct = 15;
+    label = "The agent has it and is starting…";
+    moving = true;
+  } else {
+    pct = 6;
+    label = t?.queued ? "Agent starting…" : "Waiting for the agent. Press Start now if it does not start in a minute.";
+    moving = Boolean(t?.queued);
+  }
+  return (
+    <div className="mt-2 max-w-xl space-y-1">
+      <div className="relative h-1.5 overflow-hidden rounded-full bg-muted">
+        <motion.div className="h-full rounded-full bg-brand" initial={false} animate={{ width: `${pct}%` }} transition={{ duration: 0.8, ease: EASE }} />
+        {moving && <motion.div className="absolute inset-y-0 w-1/4 rounded-full bg-gradient-to-r from-transparent via-white/40 to-transparent" animate={{ x: ["-100%", "400%"] }} transition={{ duration: 1.6, repeat: Infinity, ease: "linear" }} />}
+      </div>
+      <p className="flex justify-between gap-3 text-[0.7rem] text-muted-foreground"><span>{label}</span><span className="tabular-nums">{Math.round(pct)}%</span></p>
+    </div>
+  );
+}
+
 /** Found → Sent → Agent started → Agent finished → Verified, with real timestamps. */
 function Journey({ sent, t, log }: { sent: PcSent; t?: Timing; log?: string[] }) {
   const steps: Array<{ label: string; at: string | null; active?: boolean; note?: string }> = [
@@ -206,6 +243,7 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
           <p className="truncate text-sm font-medium hover:underline">{i.advice ? <>{i.title} <span className="font-normal text-muted-foreground">· {i.object.title}</span></> : i.object.title}</p>
           <p className="text-xs text-muted-foreground">{i.found}</p>
+          {live && sent && !needsPerson && sent.status !== "cancelled" && sent.status !== "unreachable" && <FixProgress i={i} sent={sent} t={timing} />}
           {needsPerson && sent?.reason && (
             <p className="mt-1.5 flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning-soft/40 px-2 py-1 text-xs text-warning-ink">
               <AlertTriangle className="mt-0.5 size-3 shrink-0" /> <span><b>Agent:</b> {sent.reason}</span>
