@@ -86,7 +86,7 @@ The fixer agents in `paperclip-agents/wp-fixer.mjs` apply the exact fix AuditPil
   ```bash
   ollama pull qwen2.5:3b
   ```
-  Ollama starts by itself after installing. The agents find it at `http://127.0.0.1:11434` and use the first installed model (set `OLLAMA_MODEL` to choose another, for example `qwen2.5:7b` on a computer with 16 GB of RAM for better writing).
+  Ollama starts by itself after installing. The agents find it at `http://127.0.0.1:11434` and pick `qwen2.5:3b` if it is installed, then `qwen2.5:7b`, then the first installed model. Set `OLLAMA_MODEL` on the agents to choose another (`qwen2.5:7b` writes better but needs about 5 GB of free memory and is slower).
 
 The agents use the first writer they find: an API key, then Claude Code, then Ollama. Set `AI_WRITER=ollama` (or `claude`, `api`, `off`) on the agents to choose one.
 

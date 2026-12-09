@@ -26,8 +26,8 @@
  *     the `claude` program         Claude Code, signed in with a claude.ai account: no API key needed
  *                                  (CLAUDE_BIN=/path/to/claude if it is not on PATH)
  *     Ollama                       a free model running on this computer (no key, no account):
- *                                  OLLAMA_URL (default http://127.0.0.1:11434), OLLAMA_MODEL (default:
- *                                  the first installed model)
+ *                                  OLLAMA_URL (default http://127.0.0.1:11434), OLLAMA_MODEL (default: qwen2.5:3b,
+ *                                  else qwen2.5:7b, else the first installed model)
  *     `ant auth login`             an Anthropic Console sign-in on this computer
  *   AI_WRITER (optional)           auto (default), ollama, claude, api, or off (always ask a person)
  *   WRITER_MODEL (optional)        default claude-opus-5-5
@@ -298,7 +298,9 @@ async function ollama() {
     const names = ((await r.json()).models ?? []).map((m) => m.name);
     if (!names.length) throw new NoWriter("Ollama is running but has no model. Run: ollama pull qwen2.5:3b");
     if (env.OLLAMA_MODEL && !names.includes(env.OLLAMA_MODEL)) throw new NoWriter(`Ollama has no model ${env.OLLAMA_MODEL}. Run: ollama pull ${env.OLLAMA_MODEL}`);
-    ollamaModel = env.OLLAMA_MODEL || names[0];
+    // Prefer small, instruction-following models that run on a laptop
+    const prefer = [/^qwen2\.5:3b/, /^qwen2\.5:7b/, /^qwen3/, /^qwen2\.5/, /^llama3\.[1-3]/, /^gemma/];
+    ollamaModel = env.OLLAMA_MODEL || prefer.map((re) => names.find((n) => re.test(n))).find(Boolean) || names[0];
   } catch (e) {
     if (e instanceof NoWriter) throw e;
     ollamaModel = null;
