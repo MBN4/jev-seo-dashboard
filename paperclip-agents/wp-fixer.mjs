@@ -319,17 +319,56 @@ async function ollama() {
 
 /** Ask the local Ollama model (free, runs on this computer; slower and simpler than Claude). */
 async function askOllama(model, system, prompt) {
+  // Stream the answer: a long post on a laptop can take over 5 minutes, and a non-streamed request
+  // would be cut off by Node's fetch (it waits at most 5 minutes for the first byte).
+  const ctl = new AbortController();
+  let idle = setTimeout(() => ctl.abort(), 300_000);
   const r = await fetch(`${OLLAMA}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, stream: false, options: { temperature: 0.4, num_ctx: 16384 }, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }),
-    signal: AbortSignal.timeout(540_000),
+    body: JSON.stringify({ model, stream: true, options: { temperature: 0.4, num_ctx: 16384 }, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }),
+    signal: ctl.signal,
   }).catch((e) => {
-    throw new Error(`The local AI writer (Ollama) did not answer in time: ${e.message}`);
+    clearTimeout(idle);
+    const code = e?.cause?.code || "";
+    throw new Error(code === "ECONNREFUSED" ? `The local AI writer (Ollama) is not running at ${OLLAMA}. Start it (ollama serve) and press Try again.` : `The local AI writer (Ollama) did not answer: ${e?.cause?.message || e.message}`);
   });
-  const j = await r.json().catch(() => null);
-  if (!r.ok || !j?.message) throw new Error(`The local AI writer (Ollama) failed: ${j?.error || r.status}`);
-  return String(j.message.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  if (!r.ok) {
+    clearTimeout(idle);
+    const j = await r.json().catch(() => null);
+    throw new Error(`The local AI writer (Ollama) failed: ${j?.error || r.status}`);
+  }
+  let text = "";
+  let buf = "";
+  let words = 0;
+  let lastLog = Date.now();
+  const decoder = new TextDecoder();
+  try {
+    for await (const chunk of r.body) {
+      clearTimeout(idle);
+      idle = setTimeout(() => ctl.abort(), 300_000); // give up only if it goes silent for 5 minutes
+      buf += decoder.decode(chunk, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const j = JSON.parse(line);
+        if (j.error) throw new Error(`The local AI writer (Ollama) failed: ${j.error}`);
+        text += j.message?.content || "";
+      }
+      if (Date.now() - lastLog > 30_000) {
+        words = text.split(/\s+/).length;
+        log(`the local model has written about ${words} words so far…`);
+        lastLog = Date.now();
+      }
+    }
+  } catch (e) {
+    throw e.name === "AbortError" ? new Error("The local AI writer (Ollama) stopped answering for 5 minutes.") : e;
+  } finally {
+    clearTimeout(idle);
+  }
+  return text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
 
 /** One request to the AI writer; returns the text of the reply. */
