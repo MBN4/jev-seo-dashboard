@@ -170,6 +170,12 @@ function FixProgress({ i, sent, t }: { i: WpIssue; sent: PcSent; t?: Timing }) {
   );
 }
 
+/** Time only for today, date and time otherwise (runs can span days). */
+const stamp = (iso: string) => {
+  const d = new Date(iso);
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString() : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
+
 /** Found → Sent → Agent started → Agent finished → Verified, with real timestamps. */
 function Journey({ sent, t, log }: { sent: PcSent; t?: Timing; log?: string[] }) {
   const steps: Array<{ label: string; at: string | null; active?: boolean; note?: string }> = [
@@ -197,7 +203,7 @@ function Journey({ sent, t, log }: { sent: PcSent; t?: Timing; log?: string[] })
                 {done(x) && <CheckCircle2 className="size-3 text-white" />}
               </motion.span>
               <span className="mt-1 text-[11px] font-medium">{x.label}</span>
-              <span className="text-[10px] text-muted-foreground">{x.active ? <Elapsed from={x.at} /> : x.at ? new Date(x.at).toLocaleTimeString() : x.note ?? "—"}</span>
+              <span className="text-[10px] text-muted-foreground">{x.active ? <Elapsed from={x.at} /> : x.at ? stamp(x.at) : x.note ?? "—"}</span>
             </div>
             {n < steps.length - 1 && (
               <span className="mt-2.5 h-0.5 w-6 overflow-hidden rounded bg-muted">
