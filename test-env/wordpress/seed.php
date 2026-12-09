@@ -88,7 +88,7 @@ ap_post("Why $t4 matters", ap_words($t4, 430), null);
 // 5. Meta too long
 ap_post("$t2 mistakes to avoid", ap_words($t2, 400), str_repeat("This article explains the most common $t2 mistakes and how to avoid them in detail. ", 3));
 // 6 + 7. Duplicate meta descriptions
-$dup = "Everything you need to know about our latest updates and news.";
+$dup = "Our monthly update: what changed this month, what we learned from it, and what the team plans to work on next month.";
 ap_post("Monthly update: $t1", ap_words($t1, 380), $dup);
 ap_post("Monthly update: $t3", ap_words($t3, 380), $dup);
 // 8. Off-topic meta description

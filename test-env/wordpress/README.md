@@ -5,6 +5,7 @@ A throwaway WordPress 7.1 multisite with Yoast SEO and the AuditPilot connector,
 ```bash
 ./setup.sh          # http://localhost:8088/<blog>/  admin/admin (or the next free port; it prints the address)
 ./setup.sh --reset  # wipe and rebuild
+./reseed.sh clustox # put every seeded SEO problem back into one blog (for a demo); login and app password stay the same
 docker compose down -v   # remove everything (run in this folder)
 ```
 
