@@ -77,7 +77,18 @@ AuditPilot must run on a computer that can reach the blogs, such as your laptop 
 
 ### The AI writer
 
-The fixer agents in `paperclip-agents/wp-fixer.mjs` apply the exact fix AuditPilot wrote, with no AI and no cost. For writing jobs they use Claude, in this order (the first one found):
+The fixer agents in `paperclip-agents/wp-fixer.mjs` apply the exact fix AuditPilot wrote, with no AI and no cost. For writing jobs they need a writer. Options:
+
+- **Free: Ollama**, a model that runs on your own computer. No key, no account, nothing to pay. It needs about 8 GB of RAM and is slower (a few minutes per post on a laptop) and simpler in style than Claude, so check its changes in Fix History.
+  ```bash
+  curl -fsSL https://ollama.com/install.sh | sh
+  ```
+  ```bash
+  ollama pull qwen2.5:3b
+  ```
+  Ollama starts by itself after installing. The agents find it at `http://127.0.0.1:11434` and use the first installed model (set `OLLAMA_MODEL` to choose another, for example `qwen2.5:7b` on a computer with 16 GB of RAM for better writing).
+
+The agents use the first writer they find: an API key, then Claude Code, then Ollama. Set `AI_WRITER=ollama` (or `claude`, `api`, `off`) on the agents to choose one.
 
 1. **Claude Code with your claude.ai account (no API key).** Install it once on the computer that runs Paperclip and sign in:
    ```bash

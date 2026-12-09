@@ -25,8 +25,11 @@
  *     ANTHROPIC_API_KEY            an Anthropic API key (Anthropic SDK)
  *     the `claude` program         Claude Code, signed in with a claude.ai account: no API key needed
  *                                  (CLAUDE_BIN=/path/to/claude if it is not on PATH)
+ *     Ollama                       a free model running on this computer (no key, no account):
+ *                                  OLLAMA_URL (default http://127.0.0.1:11434), OLLAMA_MODEL (default:
+ *                                  the first installed model)
  *     `ant auth login`             an Anthropic Console sign-in on this computer
- *   AI_WRITER=off (optional)       never use the AI writer, always ask a person
+ *   AI_WRITER (optional)           auto (default), ollama, claude, api, or off (always ask a person)
  *   WRITER_MODEL (optional)        default claude-opus-5-5
  */
 
@@ -284,12 +287,59 @@ function askCli(bin, system, prompt) {
   });
 }
 
-/** One request to Claude; returns the text of the reply. */
+const writerName = () => (ollamaModel ? ` (local model ${ollamaModel})` : "");
+const OLLAMA = (env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/$/, "");
+let ollamaModel;
+/** The Ollama model to use, or null when Ollama is not running here. */
+async function ollama() {
+  if (ollamaModel !== undefined) return ollamaModel;
+  try {
+    const r = await fetch(`${OLLAMA}/api/tags`, { signal: AbortSignal.timeout(3000) });
+    const names = ((await r.json()).models ?? []).map((m) => m.name);
+    if (!names.length) throw new NoWriter("Ollama is running but has no model. Run: ollama pull qwen2.5:3b");
+    if (env.OLLAMA_MODEL && !names.includes(env.OLLAMA_MODEL)) throw new NoWriter(`Ollama has no model ${env.OLLAMA_MODEL}. Run: ollama pull ${env.OLLAMA_MODEL}`);
+    ollamaModel = env.OLLAMA_MODEL || names[0];
+  } catch (e) {
+    if (e instanceof NoWriter) throw e;
+    ollamaModel = null;
+  }
+  return ollamaModel;
+}
+
+/** Ask the local Ollama model (free, runs on this computer; slower and simpler than Claude). */
+async function askOllama(model, system, prompt) {
+  const r = await fetch(`${OLLAMA}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model, stream: false, options: { temperature: 0.4, num_ctx: 16384 }, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }),
+    signal: AbortSignal.timeout(540_000),
+  }).catch((e) => {
+    throw new Error(`The local AI writer (Ollama) did not answer in time: ${e.message}`);
+  });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j?.message) throw new Error(`The local AI writer (Ollama) failed: ${j?.error || r.status}`);
+  return String(j.message.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+}
+
+/** One request to the AI writer; returns the text of the reply. */
 async function ask(system, prompt, effort) {
   if (env.AI_WRITER === "off") throw new NoWriter("The AI writer is switched off (AI_WRITER=off).");
-  if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN) {
+  const pick = env.AI_WRITER || "auto"; // auto | ollama | claude | api | off
+  if (pick === "ollama") {
+    const model = await ollama();
+    if (!model) throw new NoWriter(`Ollama is not running at ${OLLAMA}. Start it (ollama serve) or install it from ollama.com.`);
+    return askOllama(model, system, prompt);
+  }
+  if (pick === "claude") {
+    const bin = claudeBin();
+    if (!bin) throw new NoWriter("Claude Code (the claude program) is not installed on this computer.");
+    return askCli(bin, system, prompt);
+  }
+  if (pick === "auto" && !env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN) {
     const bin = claudeBin();
     if (bin) return askCli(bin, system, prompt);
+    const model = await ollama();
+    if (model) return askOllama(model, system, prompt);
   }
   const { client: c, Anthropic } = await writerClient();
   let res;
@@ -306,7 +356,7 @@ async function ask(system, prompt, effort) {
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError) throw new NoWriter("The AI writer's API key was refused. Check ANTHROPIC_API_KEY.");
     if (e instanceof Anthropic.PermissionDeniedError) throw new NoWriter(`The AI writer is not allowed to use ${WRITER_MODEL}.`);
-    if (/credentials|api key|apiKey|authToken/i.test(String(e?.message))) throw new NoWriter("No AI writer is set up. Install Claude Code and sign in with your claude.ai account (npm install -g @anthropic-ai/claude-code, then run claude once), or add an ANTHROPIC_API_KEY.");
+    if (/credentials|api key|apiKey|authToken/i.test(String(e?.message))) throw new NoWriter("No AI writer is set up. Free option: install Ollama and a model (ollama pull qwen2.5:3b). Or Claude Code signed in with a claude.ai account, or an ANTHROPIC_API_KEY.");
     throw e;
   }
   if (res.stop_reason === "refusal") throw new Error("The AI writer declined this one.");
@@ -344,7 +394,7 @@ async function writeJob(fix) {
     const after = words(out);
     if (after < job.minWords * 0.9) throw new Error(`The AI writer only reached ${after} words (target ${job.minWords}). Not saving it.`);
     await wp(site, base, { method: "POST", body: JSON.stringify({ content: out }) });
-    return `Expanded “${title}” from ${before} to ${after} words with the AI writer. The previous version is kept in WordPress → Revisions.`;
+    return `Expanded “${title}” from ${before} to ${after} words with the AI writer${writerName()}. The previous version is kept in WordPress → Revisions.`;
   }
   if (job.kind === "retitle") {
     const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 4000);
@@ -355,7 +405,7 @@ async function writeJob(fix) {
     }
     if (!next) throw new Error("The AI writer did not come up with a usable title.");
     await wp(site, base, { method: "POST", body: JSON.stringify({ title: next }) });
-    return `Renamed “${title}” to “${next}” with the AI writer (the other post keeps “${job.otherTitle}”).`;
+    return `Renamed “${title}” to “${next}” with the AI writer${writerName()} (the other post keeps “${job.otherTitle}”).`;
   }
   if (job.kind === "meta") {
     const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 4000);
@@ -368,7 +418,7 @@ async function writeJob(fix) {
     await wp(site, base, { method: "POST", body: JSON.stringify({ meta: { _yoast_wpseo_metadesc: value } }) });
     const check = await wp(site, `${base}?context=edit&_fields=meta`);
     if (check.meta?._yoast_wpseo_metadesc !== value) throw new Error("The meta description did not save (is the AuditPilot Connector plugin active?).");
-    return `Set the Yoast meta description of “${title}” (written by the AI writer) to: “${value}”`;
+    return `Set the Yoast meta description of “${title}” (written by the AI writer${writerName()}) to: “${value}”`;
   }
   throw new Error(`Unknown writing job ${job.kind}`);
 }
