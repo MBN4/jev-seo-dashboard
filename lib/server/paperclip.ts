@@ -41,6 +41,8 @@ interface Sent {
   handBack?: { text: string; at: string };
   /** An admin looked at the fix in AuditPilot. */
   review?: { at: string; verdict: "ok" | "wrong"; note?: string };
+  /** When an admin last pressed Try again (the queue timer starts from here). */
+  retriedAt?: string;
 }
 
 export interface IssueSnapshot {
@@ -277,8 +279,14 @@ export async function retryFix(siteId: string, key: string, deps: PcDeps = {}) {
     method: "PATCH",
     body: JSON.stringify({ status: "todo", description: issueMarkdown(issue, site, approvalsFor(siteId)[key]?.approvedAt ?? null), comment: "🔁 An admin asked the agent to try again from AuditPilot." }),
   }, deps);
+  // Wake the agent now instead of waiting for its next scheduled run
+  const current = await pc<{ assigneeAgentId?: string | null }>(`/api/issues/${s.paperclipId}`, {}, deps).catch(() => null);
+  if (current?.assigneeAgentId) {
+    await pc(`/api/agents/${current.assigneeAgentId}/wakeup`, { method: "POST", body: JSON.stringify({ source: "on_demand", triggerDetail: "manual", reason: "AuditPilot: an admin pressed Try again" }) }, deps).catch(() => undefined);
+  }
   s.issue = snapshot(issue);
   s.lastStatus = "todo";
+  s.retriedAt = new Date().toISOString();
   delete s.handBack;
   write(store);
   return { retried: true };
@@ -361,6 +369,8 @@ export interface LiveIssue {
   lastRunMs: number | null;
   /** A run for it is waiting in Paperclip's queue. */
   queued: boolean;
+  /** Waiting since: the last Try again, or when it was sent */
+  queuedFrom: string;
   runs: number;
 }
 
@@ -401,7 +411,7 @@ export async function paperclipLive(deps: PcDeps = {}): Promise<{ configured: bo
       const started = mine.map((r) => r.startedAt ?? r.createdAt).filter(Boolean).sort() as string[];
       const finished = mine.map((r) => r.finishedAt).filter(Boolean).sort() as string[];
       const lastDone = mine.filter((r) => r.startedAt && r.finishedAt).sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)))[0];
-      return { siteId: s.siteId, key: s.key, identifier: s.identifier, status: statuses.get(s.paperclipId) ?? null, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, lastRunId: lastDone?.id ?? null, lastRunMs: lastDone ? Date.parse(lastDone.finishedAt!) - Date.parse(lastDone.startedAt!) : null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), runs: mine.length };
+      return { siteId: s.siteId, key: s.key, identifier: s.identifier, status: statuses.get(s.paperclipId) ?? null, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, lastRunId: lastDone?.id ?? null, lastRunMs: lastDone ? Date.parse(lastDone.finishedAt!) - Date.parse(lastDone.startedAt!) : null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), queuedFrom: s.retriedAt ?? s.sentAt, runs: mine.length };
     });
   if (!companyId) return { configured: false, reachable: false, agents: [], issues: baseIssues([]) };
   let agents: Array<{ id: string; name: string; status: string }>;

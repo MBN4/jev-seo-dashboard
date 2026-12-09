@@ -104,10 +104,10 @@ function LiveChip({ sent, t }: { sent: PcSent; t?: Timing }) {
     body = <><Zap className="size-3" /> {id} · Fixed{t?.lastRunMs != null ? ` in ${span(t.lastRunMs, true)}` : ""} · verifying next audit</>;
   } else if (sent.status === "in_progress") {
     cls = "bg-brand-soft text-brand";
-    body = <><Bot className="size-3" /> {id} · With the agent · <Elapsed from={t?.sentAt ?? null} /></>;
+    body = <><Bot className="size-3" /> {id} · With the agent · <Elapsed from={t?.queuedFrom ?? t?.sentAt ?? null} /></>;
   } else {
     cls = "bg-info-soft text-info";
-    body = <><Clock className="size-3" /> {id} · {t?.queued ? "Agent starting" : "Queued"} · <Elapsed from={t?.sentAt ?? null} /></>;
+    body = <><Clock className="size-3" /> {id} · {t?.queued ? "Agent starting" : "Queued"} · <Elapsed from={t?.queuedFrom ?? t?.sentAt ?? null} /></>;
   }
   return (
     <AnimatePresence mode="wait">
