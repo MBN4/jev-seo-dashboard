@@ -4,7 +4,7 @@ import { use, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Bot, CheckCircle2, Clock, ExternalLink, Hand, ListTodo, Loader2, Pencil, RefreshCw, Send, ShieldAlert, ShieldCheck, Trash2, XCircle, Zap } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, Globe, Lightbulb, CheckCircle2, Clock, ExternalLink, Hand, ListTodo, Loader2, Pencil, RefreshCw, Send, ShieldAlert, ShieldCheck, Trash2, XCircle, Zap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FixHistory, OfflineBanner } from "@/components/blogs/fix-history";
@@ -195,14 +195,14 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
   };
   const [open, setOpen] = useState(false);
   const live = sent && !sent.closedAt;
-  const sendable = !live && (!i.requiresApproval || approved);
+  const sendable = !i.advice && !live && (!i.requiresApproval || approved);
   return (
     <li className="border-b last:border-b-0">
       <div className="flex items-start gap-3 px-4 py-3">
-        <Checkbox className="mt-0.5" checked={selected && sendable} disabled={!sendable} onCheckedChange={(v) => onSelect(v === true)} aria-label={`Select ${i.object.title}`} />
+        {i.advice ? <Lightbulb className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <Checkbox className="mt-0.5" checked={selected && sendable} disabled={!sendable} onCheckedChange={(v) => onSelect(v === true)} aria-label={`Select ${i.object.title}`} />}
         <span className={cn("mt-0.5 shrink-0 rounded px-1.5 py-0.5 font-mono text-[0.65rem] font-semibold", TIER_CLS[i.tier])}>{i.tier === "Weekly" ? "WK" : i.tier}</span>
         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
-          <p className="truncate text-sm font-medium hover:underline">{i.object.title}</p>
+          <p className="truncate text-sm font-medium hover:underline">{i.advice ? <>{i.title} <span className="font-normal text-muted-foreground">· {i.object.title}</span></> : i.object.title}</p>
           <p className="text-xs text-muted-foreground">{i.found}</p>
           {needsPerson && sent?.reason && (
             <p className="mt-1.5 flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning-soft/40 px-2 py-1 text-xs text-warning-ink">
@@ -237,6 +237,7 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
           {sent && <Journey sent={sent} t={timing} log={log} />}
           <p className="text-sm"><b>Do this:</b> {i.todo}</p>
           <FixLine fix={i.fix} />
+          {i.advice && <p className="flex items-start gap-1.5 text-xs text-muted-foreground"><Lightbulb className="mt-0.5 size-3.5 shrink-0" /> Advice from the full SEO crawl. This is in the theme, the server or the content plan, not in one post&apos;s fields, so a person or developer makes the change. The next crawl checks it.</p>}
           {i.draft && <p className="flex items-center gap-1.5 text-xs text-warning-ink"><AlertTriangle className="size-3.5" /> Drafted from the post&apos;s own text. Read it before publishing.</p>}
           <div className="flex flex-wrap gap-3 text-xs">
             <a className="inline-flex items-center gap-1 text-info hover:underline" href={i.object.url} target="_blank" rel="noreferrer noopener"><ExternalLink className="size-3" /> Open {i.object.type === "image" ? "image" : "page"}</a>
@@ -245,6 +246,26 @@ function IssueRow({ i, sent, timing, log, approved, selected, onSelect, onApprov
         </div>
       )}
     </li>
+  );
+}
+
+/** The full SEO crawl of the blog's host, and links into its Google checklist, Site Explorer and checks. */
+function FullAuditCard({ full, adviceCount, fixCount }: { full: NonNullable<WpSiteView["audit"]>["full"] | null; adviceCount: number; fixCount: number }) {
+  if (!full) return null;
+  const links: Array<[string, string]> = [["checklist", "Google checklist"], ["explorer", "Site Explorer"], ["technical", "Technical SEO"], ["extra", "Extra checks"]];
+  return (
+    <div className="surface flex flex-wrap items-center gap-x-6 gap-y-3 p-4">
+      <span className="grid size-10 place-items-center rounded-full bg-brand-soft text-brand"><Globe className="size-5" /></span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">Full SEO audit {full.score != null && <span className="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{Math.round(full.score)}{full.grade ? ` · ${full.grade}` : ""}</span>}{full.running && <span className="ml-2 inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"><Loader2 className="size-3 animate-spin" /> new crawl running</span>}</p>
+        <p className="text-xs text-muted-foreground">Crawled {formatDate(full.at)} · found {full.matched} of this blog&apos;s {full.posts} posts and pages · {fixCount} fix{fixCount === 1 ? "" : "es"} for the agents · {adviceCount} piece{adviceCount === 1 ? "" : "s"} of advice</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {links.map(([tab, label]) => (
+          <Button key={tab} asChild size="sm" variant="outline" className="h-8"><Link href={`/audits/${full.auditId}/${tab}`}>{label}</Link></Button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -307,7 +328,7 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
     }
   };
   const sent = paperclip.sent;
-  const isSendable = (i: WpIssue) => !(sent[i.key] && !sent[i.key].closedAt) && (!i.requiresApproval || Boolean(approvals[i.key]));
+  const isSendable = (i: WpIssue) => !i.advice && !(sent[i.key] && !sent[i.key].closedAt) && (!i.requiresApproval || Boolean(approvals[i.key]));
   const sendable = issues.filter(isSendable);
   const selection = picked ?? new Set(sendable.map((i) => i.key));
   const toSend = sendable.filter((i) => selection.has(i.key));
@@ -376,10 +397,11 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
     {
       key: "ready", title: "Ready to send", icon: Send, tone: "bg-info-soft/60 text-info",
       hint: site.autoFix ? "These go to the agents at the next audit, or now with the Send button." : "Auto-fix is off: tick what you want fixed and press Send.",
-      items: shown.filter((i) => !liveSent(i) && (!i.requiresApproval || Boolean(approvals[i.key]))),
+      items: shown.filter((i) => !i.advice && !liveSent(i) && (!i.requiresApproval || Boolean(approvals[i.key]))),
     },
     { key: "agents", title: "With the agents", icon: Bot, tone: "bg-brand-soft/50 text-brand", hint: "Being fixed, or fixed and waiting for the next audit to confirm. Details are in Fix history.", items: shown.filter((i) => liveSent(i) && !personNeeded(i) && !closedWont(i)) },
     { key: "closed", title: "Closed as won't do", icon: XCircle, tone: "bg-muted/60 text-muted-foreground", hint: "You chose not to fix these.", items: shown.filter(closedWont) },
+    { key: "advice", title: "Advice from the full SEO audit", icon: Lightbulb, tone: "bg-muted/40 text-foreground", hint: "Found by the full crawl (Google checklist, Site Explorer, technical and extra checks). These live in the theme, server or content plan, so a person or developer makes them. Agents are not sent these.", items: shown.filter((i) => i.advice) },
   ];
 
   return (
@@ -456,6 +478,7 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
               </div>
             ))}
           </div>
+          <FullAuditCard full={audit.full ?? null} adviceCount={issues.filter((i) => i.advice).length} fixCount={issues.filter((i) => !i.advice && i.check.startsWith("full_")).length} />
           {audit.notes.map((n) => (
             <p key={n} className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft/50 p-3 text-sm text-warning-ink"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {n}</p>
           ))}

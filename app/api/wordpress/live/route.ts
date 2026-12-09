@@ -19,7 +19,7 @@ export const GET = handle(async () => {
     return {
       id: s.id, name: s.name, url: s.url, autoFix: s.autoFix !== false, auditingSince: auditingNow().find((x) => x.siteId === s.id)?.startedAt ?? null,
       lastAuditAt: a?.at ?? null, nextAuditAt: nextWpAuditAt(s.id),
-      open: a?.issues.length ?? 0,
+      open: a?.issues.filter((i) => !i.advice).length ?? 0,
       sent: mine.filter((i) => !i.closedAt && open.has(i.key)).length,
       working: mine.filter((i) => i.working).length,
       verified: mine.filter((i) => i.closedAt).length,

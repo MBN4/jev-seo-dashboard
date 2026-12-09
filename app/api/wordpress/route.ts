@@ -9,8 +9,9 @@ export const GET = handle(async () => {
   const sites = listWpSites().map((s) => {
     const a = latestWpAudit(s.id);
     const byTier: Record<string, number> = {};
-    for (const i of a?.issues ?? []) byTier[i.tier] = (byTier[i.tier] ?? 0) + 1;
-    return { ...s, lastAudit: a ? { at: a.at, issues: a.issues.length, byTier, counts: a.counts, connector: a.connector, yoast: a.yoast } : null, approvals: Object.keys(approvalsFor(s.id)).length, autoFix: s.autoFix !== false, nextAuditAt: nextWpAuditAt(s.id) };
+    const fixable = (a?.issues ?? []).filter((i) => !i.advice);
+    for (const i of fixable) byTier[i.tier] = (byTier[i.tier] ?? 0) + 1;
+    return { ...s, lastAudit: a ? { at: a.at, issues: fixable.length, advice: a.issues.length - fixable.length, byTier, counts: a.counts, connector: a.connector, yoast: a.yoast } : null, approvals: Object.keys(approvalsFor(s.id)).length, autoFix: s.autoFix !== false, nextAuditAt: nextWpAuditAt(s.id) };
   });
   return json({ sites });
 });

@@ -13,7 +13,7 @@ import type { WP_CHECKS } from "@/lib/wp-checks";
 import type { GscAlert, MetricRow, SitemapInfo, kpis as gscKpis, opportunities as gscOpportunities, indexing as gscIndexing } from "@/lib/gsc-insights";
 
 export interface WpSiteRow extends WpSite {
-  lastAudit: { at: string; issues: number; byTier: Record<string, number>; counts: WpAudit["counts"]; connector: boolean; yoast: boolean } | null;
+  lastAudit: { at: string; issues: number; advice?: number; byTier: Record<string, number>; counts: WpAudit["counts"]; connector: boolean; yoast: boolean } | null;
   approvals: number;
   autoFix: boolean;
   nextAuditAt: string;

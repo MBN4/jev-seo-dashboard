@@ -65,7 +65,9 @@ export type WpAction =
 export type WpWriteJob =
   | { kind: "expand"; postId: number; postType: "post" | "page"; minWords: number }
   | { kind: "retitle"; postId: number; postType: "post" | "page"; otherTitle: string }
-  | { kind: "meta"; postId: number; postType: "post" | "page" };
+  | { kind: "meta"; postId: number; postType: "post" | "page" }
+  /** The search-result title (Yoast SEO title), 30–60 characters */
+  | { kind: "seo_title"; postId: number; postType: "post" | "page"; reasons: string[] };
 
 export interface WpIssue {
   /** Stable across audits: check + object */
@@ -75,7 +77,7 @@ export interface WpIssue {
   severity: "high" | "medium" | "low" | "info";
   tier: Tier;
   owner: Owner;
-  object: { type: "post" | "page" | "image" | "category" | "post_tag"; id: number; title: string; url: string; editUrl: string | null };
+  object: { type: "post" | "page" | "image" | "category" | "post_tag" | "site"; id: number; title: string; url: string; editUrl: string | null };
   /** What is wrong, in one or two plain sentences */
   found: string;
   /** What to do, in one sentence */
@@ -85,9 +87,13 @@ export interface WpIssue {
   requiresApproval: boolean;
   /** The suggested value is drafted from the page's own text: check before publishing */
   draft: boolean;
+  /** From the full SEO crawl, and not something an agent can change in a post: shown as advice, never sent */
+  advice?: boolean;
 }
 
-export const WP_CHECKS: Record<string, { title: string; severity: WpIssue["severity"]; owner: Owner; tier: Tier; why: string }> = {
+export type WpCheckDef = { title: string; severity: WpIssue["severity"]; owner: Owner; tier: Tier; why: string };
+
+export const WP_CHECKS: Record<string, WpCheckDef> = {
   default_content: { title: "Default WordPress sample content is published", severity: "high", owner: "Content", tier: "P1", why: "“Hello world!” and the sample page look abandoned to visitors and Google." },
   thin_content: { title: "Thin content", severity: "medium", owner: "Content", tier: "P2", why: "Pages with very little text rarely rank and can lower how Google rates the whole blog." },
   meta_missing: { title: "Meta description missing", severity: "medium", owner: "Content", tier: "P2", why: "Without one, Google picks random text from the page for the search snippet." },
@@ -147,7 +153,7 @@ export function draftAlt(img: Pick<WpImage, "title" | "url">): string {
   return base ? base[0].toUpperCase() + base.slice(1) : "Image";
 }
 
-function editUrl(siteUrl: string, type: string, id: number): string {
+export function editUrl(siteUrl: string, type: string, id: number): string {
   const base = siteUrl.replace(/\/$/, "");
   if (type === "image") return `${base}/wp-admin/upload.php?item=${id}`;
   if (type === "category" || type === "post_tag") return `${base}/wp-admin/term.php?taxonomy=${type}&tag_ID=${id}`;

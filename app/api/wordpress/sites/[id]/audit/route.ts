@@ -12,7 +12,7 @@ export const POST = handle(async (_req: Request, ctx: RouteCtx<{ id: string }>) 
   if (!site) return problem(404, "Blog not found.");
   try {
     const r = await runBlogAudit(site);
-    return json({ at: r.audit.at, issues: r.audit.issues.length, paperclip: r.paperclip, sent: r.sent?.created.length ?? 0, sendError: r.sendError });
+    return json({ at: r.audit.at, issues: r.audit.issues.filter((i) => !i.advice).length, advice: r.audit.issues.filter((i) => i.advice).length, paperclip: r.paperclip, sent: r.sent?.created.length ?? 0, sendError: r.sendError });
   } catch (e) {
     if (e instanceof WpError) return problem(e.status, e.message);
     throw e;

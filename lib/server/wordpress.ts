@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import { dataDir, ensureDir, setting } from "./config";
 import { writeAtomic } from "./state";
 import { validateAuditTarget } from "./url-guard";
-import { internalLinks, runWpChecks, type WpData, type WpImage, type WpIssue, type WpPost, type WpTerm } from "@/lib/wp-checks";
+import { fullAuditForBlog, hostDomain, type FullAuditDeps } from "./blog-site-audit";
+import type { FullAuditSummary } from "@/lib/blog-full-audit";
+import { internalLinks, runWpChecks, type WpCheckDef, type WpData, type WpImage, type WpIssue, type WpPost, type WpTerm } from "@/lib/wp-checks";
 
 /**
  * WordPress blogs: connections (site URL + user + application password), reading content through
@@ -97,6 +99,8 @@ async function guard(url: string) {
 
 export interface WpDeps {
   fetcher?: typeof fetch;
+  /** The full SEO crawl lookup (tests inject a fixture) */
+  full?: FullAuditDeps;
 }
 
 /** Authenticated request to one site. Only paths under the site's own URL. */
@@ -229,6 +233,10 @@ export interface WpAudit {
   yoast: boolean;
   notes: string[];
   issues: WpIssue[];
+  /** The full SEO crawl of the blog's host that was mapped onto this blog (null: none yet) */
+  full?: (FullAuditSummary & { running: boolean }) | null;
+  /** Titles and explanations of the full-crawl checks used in `issues` */
+  checkDefs?: Record<string, WpCheckDef>;
 }
 
 interface RawPost {
@@ -269,7 +277,7 @@ export async function auditWpSite(site: WpSite, deps: WpDeps = {}): Promise<WpAu
     status: p.status,
     title: (p.title.raw ?? p.title.rendered ?? "").trim(),
     content: p.content.raw ?? p.content.rendered ?? "",
-    meta: { _yoast_wpseo_metadesc: p.meta?._yoast_wpseo_metadesc ?? (info!.connector ? "" : (p.yoast_head_json?.description ?? "")) },
+    meta: { _yoast_wpseo_metadesc: p.meta?._yoast_wpseo_metadesc ?? (info!.connector ? "" : (p.yoast_head_json?.description ?? "")), _yoast_wpseo_title: p.meta?._yoast_wpseo_title ?? "" },
     featured_media: p.featured_media,
   }));
 
@@ -298,6 +306,11 @@ export async function auditWpSite(site: WpSite, deps: WpDeps = {}): Promise<WpAu
   );
 
   const data: WpData = { siteUrl: site.url, posts, images, terms, linkStatus, yoast };
+  const wpIssues = runWpChecks(data);
+  // The full SEO crawl (Google checklist, Site Explorer, technical and extra checks) of the blog's host
+  const others = listWpSites().filter((s) => s.id !== site.id && hostDomain(s.url) === hostDomain(site.url)).map((s) => s.url);
+  const full = await fullAuditForBlog(site, data, others, wpIssues, deps.full).catch((e) => ({ issues: [], defs: {}, full: null, notes: [`The full SEO crawl could not be read: ${(e as Error).message}`] }));
+  notes.push(...full.notes);
   const audit: WpAudit = {
     version: 1,
     siteId: site.id,
@@ -307,7 +320,9 @@ export async function auditWpSite(site: WpSite, deps: WpDeps = {}): Promise<WpAu
     connector: Boolean(info.connector),
     yoast,
     notes,
-    issues: runWpChecks(data),
+    issues: [...wpIssues, ...full.issues],
+    full: full.full,
+    checkDefs: full.defs,
   };
   ensureDir(auditDir(site.id));
   writeAtomic(path.join(auditDir(site.id), `${audit.at.replace(/[:.]/g, "-")}.json`), JSON.stringify(audit));
@@ -334,8 +349,9 @@ export function wpAuditHistory(siteId: string): Array<{ at: string; issues: numb
   return files.map((f) => {
     const a = JSON.parse(fs.readFileSync(path.join(auditDir(siteId), f), "utf8")) as WpAudit;
     const byTier: Record<string, number> = {};
-    for (const i of a.issues) byTier[i.tier] = (byTier[i.tier] ?? 0) + 1;
-    return { at: a.at, issues: a.issues.length, byTier };
+    const fixable = a.issues.filter((i) => !i.advice);
+    for (const i of fixable) byTier[i.tier] = (byTier[i.tier] ?? 0) + 1;
+    return { at: a.at, issues: fixable.length, byTier };
   });
 }
 

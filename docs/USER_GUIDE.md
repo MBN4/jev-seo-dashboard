@@ -185,6 +185,7 @@ The first day shows only what is open. Comparisons start from the second report.
    - **Won't do**: someone clicked Won't do;
    - **Verified fixed**: AuditPilot's next audit confirmed the fix.
 5. Blogs are re-audited every day (the page shows **Next audit in …**). Fixes that did not stick are reopened in Paperclip.
+6. The **Full SEO audit** card shows the full crawl of the blog's host (Google checklist, Site Explorer, Technical SEO, Extra checks), with buttons to open each. SEO titles and links inside posts that it finds are sent to the agents like other issues. Everything else is listed under **Advice from the full SEO audit** for a person or developer. See [WORDPRESS.md](WORDPRESS.md#the-full-seo-audit-of-each-blog).
 
 ### Fix history: check what the agents changed
 
@@ -202,7 +203,7 @@ If Paperclip is not running, a yellow banner says so. History still shows the la
 
 **Needs you** shows why the agent stopped on each item. Fix the cause (for example turn on the AI writer, see [WORDPRESS.md](WORDPRESS.md#the-ai-writer)) and press **Try again**, or make the change yourself and press **Done**.
 
-On a blog's **What needs fixing** tab, issues are grouped by what happens next: **Waiting for your approval** (deletions, with *Approve all*), **Needs you**, **Ready to send**, **With the agents** and **Closed as won't do**.
+On a blog's **What needs fixing** tab, issues are grouped by what happens next: **Waiting for your approval** (deletions, with *Approve all*), **Needs you**, **Ready to send**, **With the agents**, **Closed as won't do** and **Advice from the full SEO audit**.
 
 The filters show **To check** (fixed but not yet checked by you), **Checked**, and **Needs attention** (reopened, or waiting for a person). Issues that need a person also have **Done** / **Won't do** buttons here.
 

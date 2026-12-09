@@ -198,6 +198,10 @@ export async function sendToPaperclip(siteId: string, keys: string[] | null, dep
       out.skipped.push({ key: issue.key, reason: `already sent (${prev.identifier ?? prev.paperclipId})` });
       continue;
     }
+    if (issue.advice) {
+      if (keys) out.skipped.push({ key: issue.key, reason: "advice from the full SEO audit: a person or developer makes this change" });
+      continue;
+    }
     if (issue.requiresApproval && !approvals[issue.key]) {
       out.skipped.push({ key: issue.key, reason: "needs approval in AuditPilot before it can be sent" });
       continue;

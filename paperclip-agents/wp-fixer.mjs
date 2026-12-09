@@ -223,7 +223,9 @@ async function apply(fix) {
       const post = await wp(site, `wp-json/wp/v2/${kind(fix.postType)}/${fix.postId}?context=edit&_fields=content`);
       const raw = post.content.raw;
       const from = fix.from.replace(/\/$/, "");
-      const variants = [...new Set([from, `${from}/`, new URL(from).pathname, `${new URL(from).pathname.replace(/\/$/, "")}/`])];
+      // Relative hrefs ("/path") only count for links on the blog's own host
+      const sameHost = new URL(from).host === new URL(site).host;
+      const variants = [...new Set([from, `${from}/`, ...(sameHost ? [new URL(from).pathname, `${new URL(from).pathname.replace(/\/$/, "")}/`] : [])])];
       const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const re = new RegExp(`<a\\s([^>]*?)href=(["'])(?:${variants.map(esc).join("|")})\\2([^>]*)>([\\s\\S]*?)</a>`, "gi");
       let n = 0;
@@ -428,6 +430,19 @@ async function writeJob(fix) {
     const check = await wp(site, `${base}?context=edit&_fields=meta`);
     if (check.meta?._yoast_wpseo_metadesc !== value) throw new Error("The meta description did not save (is the AuditPilot Connector plugin active?).");
     return `Set the Yoast meta description of “${title}” (written by the AI writer${writerName()}) to: “${value}”`;
+  }
+  if (job.kind === "seo_title") {
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 4000);
+    let value = "";
+    for (let i = 0; i < 3 && !value; i++) {
+      const t = (await ask(`You write SEO titles (the headline shown in Google results).\n${RULES}`, `Write the SEO title for this ${job.postType}: 30 to 60 characters, says clearly what the reader gets, main topic first. No quotes, no emoji, no site name.\nWhat was wrong with the current one: ${(job.reasons || []).join("; ") || "unclear"}.\n\nPost title: ${title}\n\nPost text:\n${text}\n\nReply with the title only.`, "low")).split("\n")[0].replace(/^["“”']+|["“”']+$/g, "").trim();
+      if (t.length >= 30 && t.length <= 60) value = t;
+    }
+    if (!value) throw new Error("The AI writer did not produce a title of 30–60 characters.");
+    await wp(site, base, { method: "POST", body: JSON.stringify({ meta: { _yoast_wpseo_title: value } }) });
+    const check = await wp(site, `${base}?context=edit&_fields=meta`);
+    if (check.meta?._yoast_wpseo_title !== value) throw new Error("The SEO title did not save (is the AuditPilot Connector plugin active?).");
+    return `Set the Yoast SEO title of “${title}” (written by the AI writer${writerName()}) to: “${value}”`;
   }
   throw new Error(`Unknown writing job ${job.kind}`);
 }

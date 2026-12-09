@@ -40,6 +40,25 @@ The Overview and blog pages read Paperclip's run records (`heartbeat-runs` and t
 
 Drafted descriptions are built from the post's own text and never copy another post's description. They are marked "Drafted from the post's own text" in AuditPilot. Read them before relying on them.
 
+## The full SEO audit of each blog
+
+The same full audit used for websites (Google checklist, Site Explorer, Technical SEO and Extra checks) also runs for the blogs:
+
+- AuditPilot crawls the blogs' host (for example `https://blogs.theclustox.com/`) like a normal **New audit**. One crawl covers every blog on that host. A new crawl starts by itself when the last one is older than 20 hours, during a blog audit, if there is room for another audit.
+- At every blog audit, the newest finished crawl is matched to the blog's posts and pages by their address. The blog page shows a **Full SEO audit** card with the score and buttons that open the crawl's Google checklist, Site Explorer, Technical SEO and Extra checks.
+- Findings an agent can fix inside a post become normal issues and go to the agents:
+
+| Found by the crawl | Priority | Who fixes it | Automatic fix |
+|---|---|---|---|
+| SEO title missing, too long, too short, duplicated, or without the focus keyword | P2 | Content | With the AI writer: sets a 30–60 character Yoast SEO title. Without it: goes to a person |
+| Link in a post that goes through a redirect | Weekly | Technical | Points the link straight at the final address |
+| Link in a post to another site's page that is gone (404 or 410) | P2 | Technical | Removes the link and keeps its text |
+
+- Everything else the crawl found on the blog's pages (headings, canonical tags, noindex, structured data, speed, Open Graph, E-E-A-T, readability, internal linking, security headers and so on) is listed under **Advice from the full SEO audit**, one entry per check, with the fix. These live in the theme, the server or the content plan rather than in a post's fields, so they are never sent to the agents. Site-wide findings (for example HSTS or robots.txt) are shown on the host's root blog only.
+- Checks the blog audit already does from WordPress itself (meta descriptions, thin content, broken internal links, alt text) are not repeated.
+- A fix made since the crawl (a new SEO title, a corrected link) counts as fixed straight away; the next crawl confirms it.
+- The crawl only works on public sites. For the local test WordPress, the blog page says so and only the WordPress checks run.
+
 ## Safety rules
 
 - **Deletions need your approval.** Tick **Approve deletion** on the blog page. Unapproved deletions are never sent.

@@ -68,10 +68,12 @@ export async function runBlogAudit(site: WpSite, deps: { fetcher?: typeof fetch;
   } finally {
     auditing.delete(site.id);
   }
-  const byTier = audit.issues.reduce<Record<string, number>>((m, i) => ((m[i.tier] = (m[i.tier] ?? 0) + 1), m), {});
+  const fixable = audit.issues.filter((i) => !i.advice);
+  const advice = audit.issues.length - fixable.length;
+  const byTier = fixable.reduce<Record<string, number>>((m, i) => ((m[i.tier] = (m[i.tier] ?? 0) + 1), m), {});
   logActivity({
-    at: audit.at, siteId: site.id, site: site.name, kind: "audit", count: audit.issues.length,
-    text: `Audited ${plural(audit.counts.posts, "post")}, ${plural(audit.counts.pages, "page")}${audit.counts.images != null ? ` and ${plural(audit.counts.images, "image")}` : ""}: ${plural(audit.issues.length, "issue")}${audit.issues.length ? ` (${Object.entries(byTier).map(([t, n]) => `${n} ${t}`).join(", ")})` : ""}`,
+    at: audit.at, siteId: site.id, site: site.name, kind: "audit", count: fixable.length,
+    text: `Audited ${plural(audit.counts.posts, "post")}, ${plural(audit.counts.pages, "page")}${audit.counts.images != null ? ` and ${plural(audit.counts.images, "image")}` : ""}: ${plural(fixable.length, "issue")}${fixable.length ? ` (${Object.entries(byTier).map(([t, n]) => `${n} ${t}`).join(", ")})` : ""}${audit.full ? `, plus ${plural(advice, "piece")} of advice from the full SEO crawl` : ""}`,
   });
 
   const paperclip = await reconcileWithAudit(audit, pcDeps).catch(() => ({ verified: [] as string[], reopened: [] as string[] }));
@@ -80,7 +82,7 @@ export async function runBlogAudit(site: WpSite, deps: { fetcher?: typeof fetch;
 
   let sent: SendResult | null = null;
   let sendError: string | null = null;
-  if (site.autoFix !== false && paperclipSettings().companyId && audit.issues.length) {
+  if (site.autoFix !== false && paperclipSettings().companyId && fixable.length) {
     try {
       sent = await sendToPaperclip(site.id, null, pcDeps);
       if (sent.created.length) logActivity({ siteId: site.id, site: site.name, kind: "sent", count: sent.created.length, keys: sent.created.map((c) => c.key), text: `Sent ${plural(sent.created.length, "issue")} to Paperclip automatically` });
