@@ -72,7 +72,7 @@ for (const r of ROLES) {
     command: process.execPath,
     args: [path.join(here, "wp-fixer.mjs")],
     cwd: here,
-    timeoutSec: 600,
+    timeoutSec: 3600, // a local AI writer on a laptop can take well over 10 minutes per post
     env: {
       FIXER_ROLE: r.role,
       WP_USERNAME: username,

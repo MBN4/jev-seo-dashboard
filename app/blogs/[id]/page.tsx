@@ -87,7 +87,7 @@ function LiveChip({ sent, t }: { sent: PcSent; t?: Timing }) {
     body = (
       <>
         <span className="relative flex size-2"><span className="animate-ping-soft absolute inset-0 rounded-full bg-white" /><span className="relative size-2 rounded-full bg-white" /></span>
-        {id} · Fixing · <Elapsed from={t.startedAt ?? t.sentAt} />
+        {id} · Fixing · <Elapsed from={t.runStartedAt ?? t.queuedFrom ?? t.sentAt} />
       </>
     );
   } else if (sent.status === "in_review" || sent.status === "blocked") {
@@ -141,11 +141,15 @@ function FixProgress({ i, sent, t }: { i: WpIssue; sent: PcSent; t?: Timing }) {
     pct = 92;
     label = "Fixed. Press Check fixes (or wait for the next audit) to confirm it.";
   } else if (t?.working) {
-    const ran = now - Date.parse(t.startedAt && Date.parse(t.startedAt) >= Date.parse(t.queuedFrom ?? t.sentAt) ? t.startedAt : t.queuedFrom ?? t.sentAt);
-    pct = Math.min(88, 20 + (68 * ran) / expected);
+    const ran = Math.max(0, now - Date.parse(t.runStartedAt ?? t.queuedFrom ?? t.sentAt));
+    // Estimated: fills towards 90% over the expected time, then creeps on slowly (never claims to be done)
+    pct = ran <= expected ? 20 + (60 * ran) / expected : 80 + 15 * (1 - Math.exp(-(ran - expected) / (expected * 2)));
     const left = expected - ran;
-    label = `${writing ? "Writing with the AI writer" : "Applying the fix"} · ${left > 15_000 ? `about ${span(left)} left` : "almost done"}`;
+    label = `${writing ? "Writing with the AI writer" : "Applying the fix"} · ${span(ran)} so far · ${left > 15_000 ? `usually about ${span(left)} more` : writing ? "a local model on a laptop can take 10–15 minutes; the log below shows it is still working" : "taking longer than usual"}`;
     moving = true;
+  } else if (sent.status === "in_progress" && t?.finishedAt && Date.parse(t.finishedAt) > Date.parse(t.queuedFrom ?? t.sentAt) && now - Date.parse(t.finishedAt) > 60_000) {
+    pct = 15;
+    label = "The agent's run stopped before it finished (Paperclip may have stopped it for taking too long). Press Start now to try again.";
   } else if (sent.status === "in_progress") {
     pct = 15;
     label = "The agent has it and is starting…";

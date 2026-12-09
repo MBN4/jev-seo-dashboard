@@ -74,7 +74,9 @@ try {
       delete nextEnv.ANTHROPIC_API_KEY;
     } else if (off) delete nextEnv.ANTHROPIC_API_KEY;
     else nextEnv.ANTHROPIC_API_KEY = { type: "secret_ref", secretId };
-    await pc(`/api/agents/${a.id}`, { method: "PATCH", body: JSON.stringify({ adapterConfig: { ...cfg, env: nextEnv } }) });
+    // A local model is slow: let a run take up to an hour before Paperclip stops it
+    const timeoutSec = useOllama ? Math.max(Number(cfg.timeoutSec) || 0, 3600) : cfg.timeoutSec;
+    await pc(`/api/agents/${a.id}`, { method: "PATCH", body: JSON.stringify({ adapterConfig: { ...cfg, ...(timeoutSec ? { timeoutSec } : {}), env: nextEnv } }) });
     console.log(`${off ? "Removed the AI writer from" : useOllama ? "Free local AI writer (Ollama) on for" : "AI writer on for"} ${a.name}`);
   }
   console.log(off ? "\nDone. Writing jobs go to a person again." : "\nDone. In AuditPilot, press Try again on the items in Needs you.");

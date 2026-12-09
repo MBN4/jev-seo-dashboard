@@ -371,6 +371,8 @@ export interface LiveIssue {
   queued: boolean;
   /** Waiting since: the last Try again, or when it was sent */
   queuedFrom: string;
+  /** When the run that is going now started */
+  runStartedAt: string | null;
   runs: number;
 }
 
@@ -415,7 +417,7 @@ export async function paperclipLive(deps: PcDeps = {}): Promise<{ configured: bo
       const started = mine.map((r) => r.startedAt ?? r.createdAt).filter(Boolean).sort() as string[];
       const finished = mine.map((r) => r.finishedAt).filter(Boolean).sort() as string[];
       const lastDone = mine.filter((r) => r.startedAt && r.finishedAt).sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)))[0];
-      return { siteId: s.siteId, key: s.key, identifier: s.identifier, status: statuses.get(s.paperclipId) ?? null, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, lastRunId: lastDone?.id ?? null, lastRunMs: lastDone ? Date.parse(lastDone.finishedAt!) - Date.parse(lastDone.startedAt!) : null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), queuedFrom: s.retriedAt ?? s.sentAt, runs: mine.length };
+      return { siteId: s.siteId, key: s.key, identifier: s.identifier, status: statuses.get(s.paperclipId) ?? null, sentAt: s.sentAt, closedAt: s.closedAt ?? null, startedAt: started[0] ?? null, finishedAt: finished.at(-1) ?? null, lastRunId: lastDone?.id ?? null, lastRunMs: lastDone ? Date.parse(lastDone.finishedAt!) - Date.parse(lastDone.startedAt!) : null, working: mine.some(isRunning), queued: !mine.some(isRunning) && mine.some(isActive), queuedFrom: s.retriedAt ?? s.sentAt, runStartedAt: (() => { const r = mine.filter(isRunning).sort((a, b) => String(b.startedAt ?? b.createdAt).localeCompare(String(a.startedAt ?? a.createdAt)))[0]; return r ? r.startedAt ?? r.createdAt ?? null : null; })(), runs: mine.length };
     });
   if (!companyId) return { configured: false, reachable: false, agents: [], issues: baseIssues([]) };
   let agents: Array<{ id: string; name: string; status: string }>;

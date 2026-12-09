@@ -322,7 +322,12 @@ async function askOllama(model, system, prompt) {
   // Stream the answer: a long post on a laptop can take over 5 minutes, and a non-streamed request
   // would be cut off by Node's fetch (it waits at most 5 minutes for the first byte).
   const ctl = new AbortController();
-  let idle = setTimeout(() => ctl.abort(), 300_000);
+  let idle = setTimeout(() => ctl.abort(), 900_000); // up to 15 minutes before the first word
+  const t0 = Date.now();
+  let got = 0;
+  log(`asking the local model ${model} to write (on a laptop this can take several minutes)…`);
+  // A heartbeat in the log, also while the model is still reading the post before it writes anything
+  const beat = setInterval(() => log(got ? `the local model has written about ${got} words so far (${Math.round((Date.now() - t0) / 1000)} s)…` : `the local model is reading the post and thinking (${Math.round((Date.now() - t0) / 1000)} s)…`), 30_000);
   const r = await fetch(`${OLLAMA}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -340,8 +345,6 @@ async function askOllama(model, system, prompt) {
   }
   let text = "";
   let buf = "";
-  let words = 0;
-  let lastLog = Date.now();
   const decoder = new TextDecoder();
   try {
     for await (const chunk of r.body) {
@@ -357,17 +360,15 @@ async function askOllama(model, system, prompt) {
         if (j.error) throw new Error(`The local AI writer (Ollama) failed: ${j.error}`);
         text += j.message?.content || "";
       }
-      if (Date.now() - lastLog > 30_000) {
-        words = text.split(/\s+/).length;
-        log(`the local model has written about ${words} words so far…`);
-        lastLog = Date.now();
-      }
+      got = text.split(/\s+/).filter(Boolean).length;
     }
   } catch (e) {
     throw e.name === "AbortError" ? new Error("The local AI writer (Ollama) stopped answering for 5 minutes.") : e;
   } finally {
     clearTimeout(idle);
+    clearInterval(beat);
   }
+  log(`the local model finished: about ${got} words in ${Math.round((Date.now() - t0) / 1000)} s`);
   return text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
 

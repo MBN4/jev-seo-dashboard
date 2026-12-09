@@ -111,7 +111,7 @@ The fixer agents in `paperclip-agents/wp-fixer.mjs` apply the exact fix AuditPil
   ```bash
   node paperclip-agents/add-writer.mjs --ollama
   ```
-  Add `--model qwen2.5:7b` to choose the model.
+  Add `--model qwen2.5:7b` to choose the model. It also lets each agent run take up to an hour (instead of 10 minutes), because a local model on a laptop can need 10–20 minutes for a long post.
 
 Without that, the agents use the first writer they find: an API key, then Claude Code, then Ollama. Set `AI_WRITER=ollama` (or `claude`, `api`, `off`) on the agents to choose one.
 
