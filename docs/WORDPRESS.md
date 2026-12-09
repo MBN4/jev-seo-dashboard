@@ -77,18 +77,27 @@ AuditPilot must run on a computer that can reach the blogs, such as your laptop 
 
 ### The AI writer
 
-The fixer agents in `paperclip-agents/wp-fixer.mjs` apply the exact fix AuditPilot wrote, with no AI and no cost. For writing jobs they use Claude (model `claude-opus-5-5` by default, `WRITER_MODEL` to change it) through the Anthropic SDK, which is installed with AuditPilot. It costs a few cents per post on your Anthropic account.
+The fixer agents in `paperclip-agents/wp-fixer.mjs` apply the exact fix AuditPilot wrote, with no AI and no cost. For writing jobs they use Claude, in this order (the first one found):
 
-Turn it on with an Anthropic API key (create one at console.anthropic.com → API keys). The key is stored as a Paperclip secret and given to the three fixer agents; it is never written in plain text:
+1. **Claude Code with your claude.ai account (no API key).** Install it once on the computer that runs Paperclip and sign in:
+   ```bash
+   npm install -g @anthropic-ai/claude-code
+   ```
+   ```bash
+   claude
+   ```
+   Choose to sign in with your Claude account, then type `/exit`. The agents find the `claude` program on their own (set `CLAUDE_BIN=/full/path/to/claude` on the agents if it is somewhere unusual). Writing then counts toward your Claude plan's usage limits; there is no extra bill. The agent runs it with no tools and no saved session: it only receives the post text and returns new text.
+2. **An Anthropic API key**, billed per use on console.anthropic.com. Store it on the agents as a Paperclip secret:
+   ```bash
+   read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+   PAPERCLIP_URL=http://127.0.0.1:3100 node paperclip-agents/add-writer.mjs --company <company id>
+   ```
+   (`read -rs` waits for you to paste the key and shows nothing; press Enter after pasting.) Remove it again with `--off`.
+3. **`ant auth login`** (an Anthropic Console sign-in) on that computer.
 
-```bash
-read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
-PAPERCLIP_URL=http://127.0.0.1:3100 node paperclip-agents/add-writer.mjs --company <company id>
-```
+`AI_WRITER=off` on the agents turns writing off; `WRITER_MODEL` picks the model (default `claude-opus-5-5` with a key).
 
-(`read -rs` waits for you to paste the key and shows nothing; press Enter after pasting.) Instead of a key, `ant auth login` on the computer that runs Paperclip also works. To turn the writer off: `node paperclip-agents/add-writer.mjs --company <id> --off`, or set `AI_WRITER=off` on the agents.
-
-Then press **Try again** on the writing items in **Needs you**. AuditPilot still verifies every result on the next audit, and you can check each change in **Fix History** (before and after).
+Then press **Audit now** on the blog and **Try again** on the writing items in **Needs you**. AuditPilot still verifies every result on the next audit, and you can check each change in **Fix History** (before and after).
 
 ## Local test environment
 

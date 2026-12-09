@@ -21,7 +21,11 @@
  *   FIXER_ROLE=Content|Media|Technical
  *   WP_USERNAME, WP_APP_PASSWORD   WordPress user + application password
  *   WP_ALLOWED_SITES               comma-separated blog base URLs this agent may change
- *   ANTHROPIC_API_KEY (optional)   turns on the AI writer; `ant auth login` on this computer works too
+ *   AI writer (optional), first one found:
+ *     ANTHROPIC_API_KEY            an Anthropic API key (Anthropic SDK)
+ *     the `claude` program         Claude Code, signed in with a claude.ai account: no API key needed
+ *                                  (CLAUDE_BIN=/path/to/claude if it is not on PATH)
+ *     `ant auth login`             an Anthropic Console sign-in on this computer
  *   AI_WRITER=off (optional)       never use the AI writer, always ask a person
  *   WRITER_MODEL (optional)        default claude-opus-5-5
  */
@@ -35,6 +39,11 @@ const ACTIONS = {
   Media: ["set_alt_text", "delete_media", "manual"],
   Technical: ["replace_link", "manual"],
 };
+
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const WRITER_MODEL = env.WRITER_MODEL || "claude-opus-5-5";
 
@@ -245,8 +254,43 @@ async function writerClient() {
   return writer;
 }
 
+/** The Claude Code program, if installed (it uses the claude.ai sign-in, no API key). */
+function claudeBin() {
+  if (env.CLAUDE_BIN) return existsSync(env.CLAUDE_BIN) ? env.CLAUDE_BIN : null;
+  for (const dir of (env.PATH || "").split(":").filter(Boolean)) if (existsSync(join(dir, "claude"))) return join(dir, "claude");
+  for (const p of [join(homedir(), ".claude/local/claude"), join(homedir(), ".local/bin/claude"), join(homedir(), ".npm-global/bin/claude"), "/usr/local/bin/claude"]) if (existsSync(p)) return p;
+  return null;
+}
+
+/** Ask through Claude Code: no tools, no saved session, prompt on stdin, JSON result. */
+function askCli(bin, system, prompt) {
+  const args = ["-p", "--output-format", "json", "--tools", "", "--system-prompt", system, "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""];
+  if (env.WRITER_MODEL) args.push("--model", env.WRITER_MODEL);
+  return new Promise((resolve, reject) => {
+    const child = execFile(bin, args, { timeout: 300_000, maxBuffer: 20 * 1024 * 1024, env: { ...env, ANTHROPIC_API_KEY: "" } }, (err, stdout, stderr) => {
+      let out = null;
+      try {
+        out = JSON.parse(String(stdout).trim().split("\n").filter(Boolean).at(-1) || "null");
+      } catch {
+        /* not JSON */
+      }
+      const msg = String(out?.result || stderr || err?.message || "").trim();
+      if (out && !out.is_error && typeof out.result === "string") return resolve(out.result.trim());
+      if (/log ?in|logged|auth|api key|credential|subscription/i.test(msg)) return reject(new NoWriter(`Claude Code is installed but not signed in. Run \`claude\` once in a terminal and sign in with your claude.ai account (${msg.slice(0, 120)}).`));
+      if (/usage limit|rate limit|limit reached/i.test(msg)) return reject(new Error(`The AI writer hit your Claude usage limit; try again later (${msg.slice(0, 120)}).`));
+      reject(new Error(`The AI writer (Claude Code) failed: ${msg.slice(0, 200) || "no answer"}`));
+    });
+    child.stdin.end(prompt);
+  });
+}
+
 /** One request to Claude; returns the text of the reply. */
 async function ask(system, prompt, effort) {
+  if (env.AI_WRITER === "off") throw new NoWriter("The AI writer is switched off (AI_WRITER=off).");
+  if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN) {
+    const bin = claudeBin();
+    if (bin) return askCli(bin, system, prompt);
+  }
   const { client: c, Anthropic } = await writerClient();
   let res;
   try {
@@ -262,7 +306,7 @@ async function ask(system, prompt, effort) {
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError) throw new NoWriter("The AI writer's API key was refused. Check ANTHROPIC_API_KEY.");
     if (e instanceof Anthropic.PermissionDeniedError) throw new NoWriter(`The AI writer is not allowed to use ${WRITER_MODEL}.`);
-    if (/credentials|api key|apiKey|authToken/i.test(String(e?.message))) throw new NoWriter(`No AI writer is set up. Add ANTHROPIC_API_KEY to the agents, or run \`ant auth login\` on this computer.`);
+    if (/credentials|api key|apiKey|authToken/i.test(String(e?.message))) throw new NoWriter("No AI writer is set up. Install Claude Code and sign in with your claude.ai account (npm install -g @anthropic-ai/claude-code, then run claude once), or add an ANTHROPIC_API_KEY.");
     throw e;
   }
   if (res.stop_reason === "refusal") throw new Error("The AI writer declined this one.");
