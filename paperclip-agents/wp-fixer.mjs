@@ -451,6 +451,14 @@ async function writeJob(fix) {
         .replace(/<p>([\s\S]*?)<\/p>/gi, "<!-- wp:paragraph --><p>$1</p><!-- /wp:paragraph -->")
         .replace(/<(ul|ol)>([\s\S]*?)<\/\1>/gi, (_m, l, x) => `<!-- wp:list${l === "ol" ? ' {"ordered":true}' : ""} --><${l}>${x}</${l}><!-- /wp:list -->`);
     const plainOf = (t) => t.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    // Each round covers different angles, so a small model does not write the same sections again.
+    const ANGLES = [
+      "why it matters, practical steps, how to apply it",
+      "common mistakes and how to avoid them, a short checklist",
+      "a worked example, the tools or roles involved, how to measure results",
+      "questions readers often ask, with short answers",
+      "how to get started this week, what to do next",
+    ];
     let added = "";
     for (let round = 0; round < 5 && words(html) + words(added) < job.minWords; round++) {
       const have = words(html) + words(added);
@@ -458,7 +466,7 @@ async function writeJob(fix) {
       log(`${round ? `the post has ${have} words; ` : ""}asking the AI writer for about ${need} words of new sections`);
       const raw = await ask(
         `You are a careful blog editor improving thin WordPress posts for SEO.\n${RULES}`,
-        `This blog ${job.postType} is too short: it has ${have} words and needs at least ${job.minWords}.\n\nTitle: ${title}\n\nThe ${job.postType} so far (plain text):\n${plainOf(html + added).slice(0, 6000)}\n\nWrite about ${need} words of NEW sections to add at the end. Each section has an <h2> or <h3> heading and paragraphs or a list. Cover what the post does not cover yet: why it matters, practical steps, how to apply it, common mistakes, a short checklist. Do not repeat what is already there. Do not reuse these headings: ${[...(html + added).matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)].map((m) => plainOf(m[1])).join("; ") || "(none yet)"}. Stay on the topic of the title.\nUse only these tags: h2, h3, p, ul, ol, li, strong, em. No links. No images.\n\nReply with the new HTML sections only, no explanation, no code fences.`,
+        `This blog ${job.postType} is too short: it has ${have} words and needs at least ${job.minWords}.\n\nTitle: ${title}\n\nThe ${job.postType} so far (plain text):\n${plainOf(html + added).slice(0, 6000)}\n\nWrite about ${need} words of NEW sections to add at the end. Each section has an <h2> or <h3> heading and paragraphs or a list. Cover these angles: ${ANGLES.at(round % ANGLES.length)}. Do not repeat what is already there. Do not reuse these headings: ${[...(html + added).matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)].map((m) => plainOf(m[1])).join("; ") || "(none yet)"}. Stay on the topic of the title.\nUse only these tags: h2, h3, p, ul, ol, li, strong, em. No links. No images.\n\nReply with the new HTML sections only, no explanation, no code fences.`,
         "medium",
       );
       // Small models repeat themselves: drop any new section whose heading the post already has.
