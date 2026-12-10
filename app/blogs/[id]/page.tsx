@@ -571,33 +571,49 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
           ))}
 
           <Tabs value={tab} onValueChange={(v) => { setTab(v); window.history.replaceState(null, "", v === "fix" ? window.location.pathname : `#${v}`); }}>
-            <TabsList className="h-auto w-full justify-start gap-1 rounded-2xl p-1.5 sm:w-auto">
-              <TabsTrigger value="fix" className="gap-2 rounded-xl px-4 py-2.5 text-sm data-[state=active]:shadow-md">
-                <ListTodo className="size-4" /> What needs fixing <span className="rounded-full bg-muted px-2 text-xs">{issues.length}</span>
-              </TabsTrigger>
-              <TabsTrigger value="history" className="gap-2 rounded-xl px-4 py-2.5 text-sm data-[state=active]:shadow-md">
-                <ShieldCheck className="size-4" /> Fix history <span className="rounded-full bg-muted px-2 text-xs">{Object.keys(sent).length}</span>
-              </TabsTrigger>
-              <TabsTrigger value="verify" className="gap-2 rounded-xl px-4 py-2.5 text-sm data-[state=active]:shadow-md">
-                <CheckCircle2 className="size-4" /> Verification
-              </TabsTrigger>
+            <TabsList className="grid h-auto w-full grid-cols-1 gap-2 bg-transparent p-0 group-data-[orientation=horizontal]/tabs:h-auto sm:grid-cols-3">
+              {[
+                { value: "fix", icon: ListTodo, title: "What needs fixing", hint: "Problems found by the last audit", count: issues.length as number | null },
+                { value: "history", icon: ShieldCheck, title: "Fix history", hint: "What the agents changed", count: Object.keys(sent).length as number | null },
+                { value: "verify", icon: CheckCircle2, title: "Verification", hint: "Four checks once a fix is live", count: null },
+              ].map((t) => (
+                <TabsTrigger
+                  key={t.value}
+                  value={t.value}
+                  className="group h-auto flex-none justify-start gap-3 whitespace-normal rounded-xl border border-border bg-card p-3 text-left text-foreground shadow-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:shadow-none dark:border-border dark:data-[state=active]:border-primary dark:data-[state=active]:bg-primary/10"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground group-data-[state=active]:bg-primary group-data-[state=active]:text-primary-foreground">
+                    <t.icon className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold">{t.title}</span>
+                    <span className="block text-xs font-normal text-muted-foreground">{t.hint}</span>
+                  </span>
+                  {t.count !== null && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold group-data-[state=active]:bg-primary group-data-[state=active]:text-primary-foreground">{t.count}</span>}
+                </TabsTrigger>
+              ))}
             </TabsList>
             <TabsContent value="fix" className="mt-4">
           <SectionCard
             title="What needs fixing"
             description={`Checked ${formatDate(audit.at)}. Grouped by what happens next. Click any issue to see the exact fix.`}
           >
-            <div className="mb-3 flex flex-wrap gap-2">
+            {issues.length > 0 && <div className="mb-3 flex flex-wrap gap-2">
               <FilterChip active={check === null} onClick={() => setCheck(null)}>All {issues.length}</FilterChip>
               {[...byCheck.entries()].map(([k, list]) => (
                 <FilterChip key={k} active={check === k} onClick={() => setCheck(check === k ? null : k)}>
                   {checks[k]?.title ?? k} {list.length}
                 </FilterChip>
               ))}
-            </div>
+            </div>}
             {check && checks[check] && <p className="mb-3 text-sm text-muted-foreground"><b className="text-foreground">Why it matters:</b> {checks[check].why}</p>}
             {shown.length === 0 ? (
-              <p className="flex items-center gap-2 py-6 text-sm text-success"><CheckCircle2 className="size-4" /> Nothing to fix. Well done.</p>
+              <div className="flex flex-col items-center gap-2 py-10 text-center">
+                <span className="grid size-14 place-items-center rounded-full bg-success-soft text-success"><CheckCircle2 className="size-7" /></span>
+                <p className="text-base font-semibold">Nothing to fix</p>
+                <p className="max-w-md text-sm text-muted-foreground">The last audit found no problems on this blog. AuditPilot checks it again automatically; new problems will show up here.</p>
+                {Object.keys(sent).length > 0 && <Button size="sm" variant="outline" className="mt-2" onClick={() => setTab("history")}><ShieldCheck className="size-4" /> See what the agents fixed</Button>}
+              </div>
             ) : (
               <div className="-mx-4 -mb-4 border-t">
                 {groups.map((g) =>

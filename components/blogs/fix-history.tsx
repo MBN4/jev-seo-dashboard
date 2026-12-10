@@ -132,7 +132,7 @@ export function FixHistory({ siteId }: { siteId?: string }) {
 
   return (
     <div className="space-y-5">
-      {!data.online && <OfflineBanner url={data.url} />}
+      {!data.online && !siteId && <OfflineBanner url={data.url} />}
 
       {/* score strip */}
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: EASE }} className="relative overflow-hidden rounded-2xl border bg-card p-5">
