@@ -1,7 +1,8 @@
 "use client";
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
-import { CheckCircle2, CircleDashed, Download, ExternalLink, FileSearch, Loader2, PenLine, Search, ShieldCheck, TrendingDown, TrendingUp, XCircle } from "lucide-react";
+import { Check as CheckIcon, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Download, ExternalLink, Loader2, TrendingDown, TrendingUp, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,8 +13,10 @@ import { ErrorState } from "@/components/common/error-state";
 import { LoadingSkeleton } from "@/components/common/loading-skeleton";
 import { useApi } from "@/hooks/use-api";
 import { api, type VerifyPatch, type WpVerifyRow, type WpVerifyView } from "@/lib/api";
-import { compare, DEMAND_SOURCES, INTENTS, isoDay, STATUS_LABEL, type CheckResult, type Metrics, type VStatus } from "@/lib/blog-verify";
+import { compare, DEMAND_SOURCES, isoDay, STATUS_LABEL, type CheckResult, type Intent, type Metrics, type VStatus } from "@/lib/blog-verify";
 import { cn } from "@/lib/utils";
+
+/* ------------------------------------------------------------ shared bits ------------------------------------------------------------ */
 
 const TONE: Record<VStatus, string> = {
   verified: "bg-success-soft text-success",
@@ -22,50 +25,111 @@ const TONE: Record<VStatus, string> = {
   failed: "bg-destructive/10 text-destructive",
 };
 const ICON: Record<VStatus, React.ComponentType<{ className?: string }>> = { verified: CheckCircle2, pending: CircleDashed, not_verified: XCircle, failed: XCircle };
+const MEANING: Record<VStatus, string> = {
+  verified: "done, with evidence",
+  pending: "a review or new data is still due",
+  not_verified: "the evidence or access is missing",
+  failed: "Google says the page is not indexed",
+};
 
-const TRACKS = [
-  { key: "seoFixes", label: "SEO fixes verified", passed: "Verified" },
-  { key: "editorial", label: "Editorial review passed", passed: "Passed" },
-  { key: "performance", label: "Search performance reviewed", passed: "Reviewed" },
-] as const;
+type TrackKey = "seoFixes" | "intent" | "editorial" | "indexing" | "performance";
+const CHECKS: Array<{ key: TrackKey; short: string; next: string }> = [
+  { key: "seoFixes", short: "SEO fixes", next: "Fix SEO issues" },
+  { key: "intent", short: "Topic", next: "Step 1 · Topic" },
+  { key: "editorial", short: "Editor", next: "Step 2 · Editor" },
+  { key: "indexing", short: "Google", next: "Step 3 · Google" },
+  { key: "performance", short: "Traffic", next: "Step 4 · Traffic" },
+];
 
-function Pill({ r, passed, className }: { r: CheckResult; passed?: string; className?: string }) {
+function Pill({ r, className }: { r: CheckResult; className?: string }) {
   const Icon = ICON[r.status];
   return (
     <span title={r.summary} className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium", TONE[r.status], className)}>
-      <Icon className="size-3" /> {r.status === "verified" && passed ? passed : STATUS_LABEL[r.status]}
+      <Icon className="size-3" /> {STATUS_LABEL[r.status]}
     </span>
   );
 }
 
-const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
-const select = "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs";
+/** Buttons instead of a dropdown: readable in light and dark mode, one click to choose. */
+function Choice<T extends string>({ value, options, onChange }: { value: T | ""; options: Array<{ value: T; label: string; hint?: string }>; onChange: (v: T) => void }) {
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      {options.map((o) => {
+        const on = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            onClick={() => onChange(o.value)}
+            className={cn("flex items-start gap-2 rounded-lg border p-2.5 text-left text-sm transition-colors", on ? "border-primary bg-primary/10" : "hover:bg-muted/50")}
+          >
+            <span className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border", on && "border-primary bg-primary text-primary-foreground")}>{on && <CheckIcon className="size-3" />}</span>
+            <span>
+              <span className="font-medium">{o.label}</span>
+              {o.hint && <span className="block text-xs text-muted-foreground">{o.hint}</span>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
   return (
-    <label className="block space-y-1">
-      <span className="text-xs font-medium">{label}</span>
+    <label className="block space-y-1.5">
+      <span className="text-sm font-medium">{label}</span>
       {children}
-      {hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}
+      {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
     </label>
   );
 }
 
-function Check({ checked, onChange, children, disabled }: { checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode; disabled?: boolean }) {
+function Tick({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
   return (
-    <label className={cn("flex items-start gap-2 text-sm", disabled && "opacity-50")}>
-      <Checkbox checked={checked} disabled={disabled} onCheckedChange={(v) => onChange(v === true)} className="mt-0.5" />
+    <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-sm hover:bg-muted/40">
+      <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} className="mt-0.5" />
       <span>{children}</span>
     </label>
   );
 }
 
-function MetricsTable({ m, title }: { m: Metrics; title: string }) {
+const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+
+function Numbers({ m, title }: { m: Metrics; title: string }) {
   return (
-    <div className="rounded-lg border p-3 text-sm">
-      <p className="font-medium">{title} <span className="font-normal text-muted-foreground">{m.start} to {m.end}</span></p>
-      <p className="mt-1 text-muted-foreground">{m.clicks} clicks · {m.impressions} impressions · CTR {pct(m.ctr)} · position {m.position ? m.position.toFixed(1) : "—"}</p>
-      {m.topQueries.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Top queries: {m.topQueries.slice(0, 5).map((q) => q.query).join(", ")}</p>}
+    <div className="rounded-lg border p-3">
+      <p className="text-xs text-muted-foreground">{title} · {m.start} to {m.end}</p>
+      <div className="mt-2 grid grid-cols-4 gap-2 text-center">
+        {[["Clicks", String(m.clicks)], ["Impressions", String(m.impressions)], ["CTR", pct(m.ctr)], ["Position", m.position ? m.position.toFixed(1) : "—"]].map(([k, v]) => (
+          <div key={k}><p className="text-base font-semibold">{v}</p><p className="text-[11px] text-muted-foreground">{k}</p></div>
+        ))}
+      </div>
+      {m.topQueries.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Top searches: {m.topQueries.slice(0, 5).map((q) => q.query).join(", ")}</p>}
+    </div>
+  );
+}
+
+/** One numbered step that opens and closes. */
+function Step({ n, title, question, r, open, onToggle, children }: { n: number; title: string; question: string; r: CheckResult; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  const done = r.status === "verified";
+  return (
+    <div className={cn("rounded-xl border", open && "border-primary/40 shadow-sm")}>
+      <button type="button" onClick={onToggle} className="flex w-full items-center gap-3 p-4 text-left">
+        <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold", done ? "bg-success text-white" : "bg-muted text-foreground")}>{done ? <CheckIcon className="size-4" /> : n}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">{title}</span>
+          <span className="block text-xs text-muted-foreground">{question}</span>
+        </span>
+        <Pill r={r} />
+        {open ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground" />}
+      </button>
+      {open && (
+        <div className="space-y-4 border-t p-4">
+          <p className={cn("rounded-lg p-2.5 text-xs", TONE[r.status])}>{r.summary}</p>
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -77,15 +141,17 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
   const gsc = view.gsc;
   const today = isoDay(Date.now());
   const [busy, setBusy] = useState<string | null>(null);
+  const firstOpen = (["intent", "editorial", "indexing", "performance"] as const).findIndex((k) => row.tracks[k].status !== "verified");
+  const [open, setOpen] = useState<number>(firstOpen === -1 ? 0 : firstOpen + 1);
+  const toggle = (n: number) => setOpen(open === n ? 0 : n);
 
-  const [it, setIt] = useState<{ primaryQuery: string; intent: string; serpNote: string; gap: string; demandSource: string; demandVolume: string; demandNote: string; by: string }>({
+  const [it, setIt] = useState<{ primaryQuery: string; intent: Intent | ""; serpNote: string; gap: string; demandSource: string; demandVolume: string; by: string }>({
     primaryQuery: rec?.intent?.primaryQuery ?? row.post.focusKeyword ?? "",
     intent: rec?.intent?.intent ?? "",
     serpNote: rec?.intent?.serpNote ?? "",
     gap: rec?.intent?.gap ?? "",
     demandSource: rec?.intent?.demand?.source ?? "",
     demandVolume: rec?.intent?.demand?.volume ?? "",
-    demandNote: rec?.intent?.demand?.note ?? "",
     by: rec?.intent?.by ?? "",
   });
   const [ed, setEd] = useState({
@@ -96,11 +162,14 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
     sources: rec?.editorial?.sources ?? "",
     examplesAccurate: rec?.editorial?.examplesAccurate ?? false,
     aiSectionsChecked: rec?.editorial?.aiSectionsChecked ?? (row.aiSections ? false : null),
-    result: rec?.editorial?.result ?? "",
     notes: rec?.editorial?.notes ?? "",
   });
-  const [ix, setIx] = useState({ coverageState: rec?.indexing?.source === "manual" ? rec.indexing.coverageState : "", googleCanonical: rec?.indexing?.source === "manual" ? (rec.indexing.googleCanonical ?? "") : "", checkedOn: today });
-  const [pf, setPf] = useState({ publishedAt: rec?.performance?.publishedAt ?? "", reviewedBy: rec?.performance?.reviewedBy ?? "", notes: rec?.performance?.notes ?? "" });
+  const [ix, setIx] = useState<{ indexed: "yes" | "no" | ""; googleCanonical: string; checkedOn: string }>({
+    indexed: rec?.indexing?.source === "manual" ? (/not indexed/i.test(rec.indexing.coverageState) ? "no" : "yes") : "",
+    googleCanonical: rec?.indexing?.source === "manual" ? (rec.indexing.googleCanonical ?? "") : "",
+    checkedOn: today,
+  });
+  const [pf, setPf] = useState({ publishedAt: rec?.performance?.publishedAt ?? "", reviewedBy: rec?.performance?.reviewedBy ?? "" });
 
   const send = async (name: string, body: VerifyPatch, ok: string) => {
     setBusy(name);
@@ -118,151 +187,171 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
   const perf = rec?.performance;
   const cmp = perf?.baseline && perf.after ? compare(perf.baseline, perf.after) : null;
   const noGsc = !gsc.connected;
+  const google = `https://www.google.com/search?q=${encodeURIComponent(it.primaryQuery)}`;
+  const saveEditorial = (result: "passed" | "changes_requested" | "", msg: string) => send(`ed-${result || "draft"}`, { section: "editorial", ...ed, result }, msg);
+  const allTicked = ed.answersMainQuestion && ed.factsVerified && ed.examplesAccurate && ed.aiSectionsChecked !== false;
 
   return (
-    <div className="space-y-6 pb-10">
-      <div className="flex flex-wrap gap-2">
-        {TRACKS.map((t) => (
-          <span key={t.key} className="flex items-center gap-1.5 text-xs"><span className="text-muted-foreground">{t.label}:</span> <Pill r={row.tracks[t.key]} passed={t.passed} /></span>
-        ))}
+    <div className="space-y-3 pb-10">
+      <div className="flex items-center gap-2 rounded-lg border p-3 text-sm">
+        <Pill r={row.tracks.seoFixes} />
+        <span className="text-muted-foreground">SEO fixes (AuditPilot): {row.tracks.seoFixes.summary}</span>
       </div>
-      <p className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground"><b className="text-foreground">SEO fixes:</b> {row.tracks.seoFixes.summary}</p>
-      {noGsc && <p className="rounded-lg border border-warning/30 bg-warning-soft/40 p-3 text-xs text-warning-ink">Search Console is not available for this blog: {gsc.reason}. The Search Console steps are off; record results by hand from Search Console, or leave them as Not verified.</p>}
+      {noGsc && (
+        <p className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
+          Google Search Console is not available for this blog ({gsc.reason}), so the app cannot fetch Google data. You can still fill in steps 1 to 3 by hand.
+        </p>
+      )}
 
       {/* 1. Intent and demand */}
-      <section className="space-y-3">
-        <header className="flex items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold"><Search className="size-4" /> 1. Search intent and keyword demand</h3>
-          <Pill r={row.tracks.intent} />
-        </header>
-        <p className="text-xs text-muted-foreground">{row.tracks.intent.summary}</p>
-        <Button size="sm" variant="outline" disabled={noGsc || busy !== null} onClick={() => send("queries", { section: "gsc", action: "queries" }, "Loaded the post's Search Console queries.")}>{spin("queries")} Load Search Console queries</Button>
-        {rec?.intent?.gscQueries && (
-          <div className="max-h-48 overflow-auto rounded-lg border text-xs">
+      <Step n={1} title="Search intent and demand" question="Does the post match what people search for?" r={row.tracks.intent} open={open === 1} onToggle={() => toggle(1)}>
+        <Field label="Main search phrase" hint={row.post.focusKeyword ? `Yoast focus keyword: ${row.post.focusKeyword}` : "The phrase people type into Google to find this post."}>
+          <Input value={it.primaryQuery} placeholder="e.g. devops pipeline best practices" onChange={(e) => setIt({ ...it, primaryQuery: e.target.value })} />
+        </Field>
+        <div className="flex flex-wrap gap-2">
+          {it.primaryQuery.trim() && (
+            <Button asChild size="sm" variant="outline">
+              <a href={google} target="_blank" rel="noreferrer"><ExternalLink className="size-4" /> Search it on Google</a>
+            </Button>
+          )}
+          {!noGsc && <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => send("queries", { section: "gsc", action: "queries" }, "Loaded the post's searches from Search Console.")}>{spin("queries")} Load searches from Search Console</Button>}
+        </div>
+        {rec?.intent?.gscQueries && rec.intent.gscQueries.length > 0 && (
+          <div className="max-h-40 overflow-auto rounded-lg border text-xs">
             <table className="w-full">
-              <thead className="bg-muted/50 text-left"><tr><th className="p-1.5">Query</th><th className="p-1.5 text-right">Clicks</th><th className="p-1.5 text-right">Impr.</th><th className="p-1.5 text-right">CTR</th><th className="p-1.5 text-right">Pos.</th></tr></thead>
-              <tbody>
-                {rec.intent.gscQueries.length === 0 && <tr><td colSpan={5} className="p-2 text-muted-foreground">No queries in the last 28 days.</td></tr>}
-                {rec.intent.gscQueries.map((q) => <tr key={q.query} className="border-t"><td className="p-1.5">{q.query}</td><td className="p-1.5 text-right">{q.clicks}</td><td className="p-1.5 text-right">{q.impressions}</td><td className="p-1.5 text-right">{pct(q.ctr)}</td><td className="p-1.5 text-right">{q.position.toFixed(1)}</td></tr>)}
-              </tbody>
+              <thead className="bg-muted/50 text-left"><tr><th className="p-1.5">Search</th><th className="p-1.5 text-right">Clicks</th><th className="p-1.5 text-right">Shown</th><th className="p-1.5 text-right">Position</th></tr></thead>
+              <tbody>{rec.intent.gscQueries.map((q) => <tr key={q.query} className="border-t"><td className="p-1.5">{q.query}</td><td className="p-1.5 text-right">{q.clicks}</td><td className="p-1.5 text-right">{q.impressions}</td><td className="p-1.5 text-right">{q.position.toFixed(1)}</td></tr>)}</tbody>
             </table>
           </div>
         )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Primary query" hint={row.post.focusKeyword ? `Yoast focus keyword: ${row.post.focusKeyword}` : undefined}><Input value={it.primaryQuery} onChange={(e) => setIt({ ...it, primaryQuery: e.target.value })} /></Field>
-          <Field label="Reader's intent">
-            <select className={select} value={it.intent} onChange={(e) => setIt({ ...it, intent: e.target.value })}>
-              <option value="">Choose…</option>
-              {INTENTS.map((x) => <option key={x} value={x}>{x[0].toUpperCase() + x.slice(1)}</option>)}
-            </select>
-          </Field>
+        <Field label="What does the reader want?">
+          <Choice<Intent>
+            value={it.intent}
+            onChange={(v) => setIt({ ...it, intent: v })}
+            options={[
+              { value: "informational", label: "Learn something", hint: "Informational: how-to, guide, explanation" },
+              { value: "commercial", label: "Compare options", hint: "Commercial: best X, X vs Y, reviews" },
+              { value: "transactional", label: "Buy or sign up", hint: "Transactional: pricing, hire, get a quote" },
+              { value: "navigational", label: "Find a specific site", hint: "Navigational: a brand or product name" },
+            ]}
+          />
+        </Field>
+        <Field label="What does Google show for this phrase?" hint="Look at the top results: guides, lists, tools, product pages?">
+          <Textarea rows={2} value={it.serpNote} placeholder="e.g. Step-by-step guides with checklists" onChange={(e) => setIt({ ...it, serpNote: e.target.value })} />
+        </Field>
+        <Field label="What is missing from our post?">
+          <Textarea rows={2} value={it.gap} placeholder="e.g. No real example and no checklist" onChange={(e) => setIt({ ...it, gap: e.target.value })} />
+        </Field>
+        <details className="rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">Add monthly searches (optional, from Semrush or Keyword Planner)</summary>
+          <div className="mt-3 space-y-3">
+            <div className="flex flex-wrap gap-2">
+              {DEMAND_SOURCES.map((s) => (
+                <Button key={s} type="button" size="sm" variant={it.demandSource === s ? "default" : "outline"} onClick={() => setIt({ ...it, demandSource: it.demandSource === s ? "" : s })}>{s}</Button>
+              ))}
+            </div>
+            <Input value={it.demandVolume} disabled={!it.demandSource} placeholder={it.demandSource ? "Monthly searches, e.g. 1,300" : "Choose a source first"} onChange={(e) => setIt({ ...it, demandVolume: e.target.value })} />
+          </div>
+        </details>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-40 flex-1"><Field label="Your name"><Input value={it.by} onChange={(e) => setIt({ ...it, by: e.target.value })} /></Field></div>
+          <Button
+            disabled={busy !== null}
+            onClick={() =>
+              send("intent", { section: "intent", primaryQuery: it.primaryQuery, intent: it.intent, serpNote: it.serpNote, gap: it.gap, demand: it.demandSource ? { source: it.demandSource as (typeof DEMAND_SOURCES)[number], volume: it.demandVolume, note: "" } : null, by: it.by }, "Saved step 1.")
+            }
+          >
+            {spin("intent")} Save
+          </Button>
         </div>
-        <Field label="What the search results show readers expect" hint="Search the primary query in Google: what type of answer ranks (guide, list, tool, product page)?"><Textarea rows={2} value={it.serpNote} onChange={(e) => setIt({ ...it, serpNote: e.target.value })} /></Field>
-        <Field label="Gap the update should address"><Textarea rows={2} value={it.gap} onChange={(e) => setIt({ ...it, gap: e.target.value })} /></Field>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Demand source">
-            <select className={select} value={it.demandSource} onChange={(e) => setIt({ ...it, demandSource: e.target.value })}>
-              <option value="">Not available</option>
-              {DEMAND_SOURCES.map((x) => <option key={x} value={x}>{x}</option>)}
-            </select>
-          </Field>
-          <Field label="Monthly searches"><Input value={it.demandVolume} disabled={!it.demandSource} placeholder="e.g. 1,300" onChange={(e) => setIt({ ...it, demandVolume: e.target.value })} /></Field>
-          <Field label="Recorded by"><Input value={it.by} onChange={(e) => setIt({ ...it, by: e.target.value })} /></Field>
-        </div>
-        <Button size="sm" disabled={busy !== null} onClick={() => send("intent", { section: "intent", primaryQuery: it.primaryQuery, intent: it.intent, serpNote: it.serpNote, gap: it.gap, demand: it.demandSource ? { source: it.demandSource, volume: it.demandVolume, note: it.demandNote } : null, by: it.by }, "Saved search intent.")}>{spin("intent")} Save intent</Button>
-      </section>
+      </Step>
 
       {/* 2. Editorial */}
-      <section className="space-y-3 border-t pt-5">
-        <header className="flex items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold"><PenLine className="size-4" /> 2. Editorial sign-off</h3>
-          <Pill r={row.tracks.editorial} passed="Passed" />
-        </header>
-        <p className="text-xs text-muted-foreground">{row.tracks.editorial.summary}</p>
+      <Step n={2} title="Editorial sign-off" question="Has an editor checked and approved the post?" r={row.tracks.editorial} open={open === 2} onToggle={() => toggle(2)}>
+        <div className="space-y-2">
+          <Tick checked={ed.answersMainQuestion} onChange={(v) => setEd({ ...ed, answersMainQuestion: v })}>It answers the main question</Tick>
+          <Tick checked={ed.factsVerified} onChange={(v) => setEd({ ...ed, factsVerified: v })}>Facts and technical steps checked against reliable sources</Tick>
+          <Tick checked={ed.examplesAccurate} onChange={(v) => setEd({ ...ed, examplesAccurate: v })}>Examples are correct and useful</Tick>
+          {row.aiSections && <Tick checked={ed.aiSectionsChecked === true} onChange={(v) => setEd({ ...ed, aiSectionsChecked: v })}>AI-added sections don&apos;t repeat, and each one answers a question or adds an example</Tick>}
+        </div>
+        <Field label="Sources you checked"><Textarea rows={2} value={ed.sources} placeholder="Links or names, e.g. Google Search Central docs" onChange={(e) => setEd({ ...ed, sources: e.target.value })} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Reviewer"><Input value={ed.reviewer} onChange={(e) => setEd({ ...ed, reviewer: e.target.value })} /></Field>
+          <Field label="Editor's name"><Input value={ed.reviewer} onChange={(e) => setEd({ ...ed, reviewer: e.target.value })} /></Field>
           <Field label="Review date"><Input type="date" value={ed.reviewDate} onChange={(e) => setEd({ ...ed, reviewDate: e.target.value })} /></Field>
         </div>
-        <div className="space-y-2">
-          <Check checked={ed.answersMainQuestion} onChange={(v) => setEd({ ...ed, answersMainQuestion: v })}>The post answers the main question</Check>
-          <Check checked={ed.factsVerified} onChange={(v) => setEd({ ...ed, factsVerified: v })}>Key facts and technical steps checked against reliable sources</Check>
-          <Check checked={ed.examplesAccurate} onChange={(v) => setEd({ ...ed, examplesAccurate: v })}>Examples are accurate and useful</Check>
-          {row.aiSections ? (
-            <Check checked={ed.aiSectionsChecked === true} onChange={(v) => setEd({ ...ed, aiSectionsChecked: v })}>AI-added sections checked: no repetition, each answers a question or adds a useful example</Check>
-          ) : (
-            <p className="text-xs text-muted-foreground">No AI-added sections on this post.</p>
-          )}
+        <Field label="Notes (optional)"><Input value={ed.notes} placeholder="What needs changing, if anything" onChange={(e) => setEd({ ...ed, notes: e.target.value })} /></Field>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy !== null || !ed.reviewer.trim() || !allTicked} title={!allTicked ? "Tick every box first" : !ed.reviewer.trim() ? "Enter the editor's name" : undefined} onClick={() => saveEditorial("passed", "Approved.")}>{spin("ed-passed") ?? <CheckCircle2 className="size-4" />} Approve</Button>
+          <Button variant="outline" disabled={busy !== null || !ed.reviewer.trim()} onClick={() => saveEditorial("changes_requested", "Saved: changes requested.")}>{spin("ed-changes_requested")} Needs changes</Button>
+          <Button variant="ghost" disabled={busy !== null} onClick={() => saveEditorial("", "Saved for later.")}>{spin("ed-draft")} Save for later</Button>
         </div>
-        <Field label="Sources checked"><Textarea rows={2} value={ed.sources} placeholder="Links or names of the sources used to verify facts" onChange={(e) => setEd({ ...ed, sources: e.target.value })} /></Field>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Result">
-            <select className={select} value={ed.result} onChange={(e) => setEd({ ...ed, result: e.target.value as typeof ed.result })}>
-              <option value="">In review</option>
-              <option value="passed">Passed</option>
-              <option value="changes_requested">Changes requested</option>
-            </select>
-          </Field>
-          <Field label="Notes"><Input value={ed.notes} onChange={(e) => setEd({ ...ed, notes: e.target.value })} /></Field>
-        </div>
-        <Button size="sm" disabled={busy !== null} onClick={() => send("editorial", { section: "editorial", ...ed }, "Saved the editorial review.")}>{spin("editorial")} Save review</Button>
-      </section>
+        {(!ed.reviewer.trim() || !allTicked) && <p className="text-xs text-muted-foreground">To approve, tick every box and enter the editor&apos;s name.</p>}
+      </Step>
 
       {/* 3. Indexing */}
-      <section className="space-y-3 border-t pt-5">
-        <header className="flex items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold"><FileSearch className="size-4" /> 3. Google indexing</h3>
-          <Pill r={row.tracks.indexing} />
-        </header>
-        <p className="text-xs text-muted-foreground">{row.tracks.indexing.summary} This is Google&apos;s view of the URL; AuditPilot&apos;s re-audit (SEO fixes) only confirms its own checks passed.</p>
+      <Step n={3} title="Google indexing" question="Is the updated page on Google?" r={row.tracks.indexing} open={open === 3} onToggle={() => toggle(3)}>
+        <p className="text-xs text-muted-foreground">This is Google&apos;s own view, separate from AuditPilot&apos;s re-audit. Check it after the update is live.</p>
         {rec?.indexing && (
-          <div className="rounded-lg border p-3 text-xs">
-            <p><b>Coverage:</b> {rec.indexing.coverageState || "—"} {rec.indexing.verdict && `(${rec.indexing.verdict})`}</p>
-            <p><b>Google-selected canonical:</b> {rec.indexing.googleCanonical ?? "not available"}</p>
-            {rec.indexing.userCanonical && <p><b>Declared canonical:</b> {rec.indexing.userCanonical}</p>}
-            {rec.indexing.lastCrawlTime && <p><b>Last crawl:</b> {rec.indexing.lastCrawlTime.slice(0, 10)}</p>}
-            <p className="text-muted-foreground">{rec.indexing.source === "gsc" ? "URL Inspection" : "Recorded by hand"}, {rec.indexing.checkedAt.slice(0, 10)}{rec.indexing.link && <> · <a className="underline" href={rec.indexing.link} target="_blank" rel="noreferrer">open in Search Console</a></>}</p>
+          <div className="rounded-lg border p-3 text-sm">
+            <p><b>Status:</b> {rec.indexing.coverageState || rec.indexing.verdict || "—"}</p>
+            <p className="break-all"><b>Google-selected canonical:</b> {rec.indexing.googleCanonical ?? "not recorded"}</p>
+            {rec.indexing.lastCrawlTime && <p><b>Last crawled:</b> {rec.indexing.lastCrawlTime.slice(0, 10)}</p>}
+            <p className="text-xs text-muted-foreground">{rec.indexing.source === "gsc" ? "From URL Inspection" : "Recorded by hand"} on {rec.indexing.checkedAt.slice(0, 10)}</p>
           </div>
         )}
-        <Button size="sm" variant="outline" disabled={noGsc || busy !== null} onClick={() => send("inspect", { section: "gsc", action: "inspect" }, "URL Inspection recorded.")}>{spin("inspect")} Run URL Inspection</Button>
-        <details className="text-sm">
-          <summary className="cursor-pointer text-xs text-muted-foreground">Record it by hand (from Search Console → URL Inspection)</summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            <Field label="Coverage state"><Input value={ix.coverageState} placeholder="Submitted and indexed" onChange={(e) => setIx({ ...ix, coverageState: e.target.value })} /></Field>
-            <Field label="Google-selected canonical"><Input value={ix.googleCanonical} onChange={(e) => setIx({ ...ix, googleCanonical: e.target.value })} /></Field>
-            <Field label="Checked on"><Input type="date" value={ix.checkedOn} onChange={(e) => setIx({ ...ix, checkedOn: e.target.value })} /></Field>
-          </div>
-          <Button size="sm" className="mt-3" disabled={busy !== null || !ix.coverageState.trim()} onClick={() => send("indexing", { section: "indexing", ...ix }, "Saved the indexing result.")}>{spin("indexing")} Save indexing result</Button>
-        </details>
-      </section>
+        {!noGsc ? (
+          <Button disabled={busy !== null} onClick={() => send("inspect", { section: "gsc", action: "inspect" }, "Checked with Google.")}>{spin("inspect")} Check with Google now</Button>
+        ) : (
+          <>
+            <ol className="list-decimal space-y-1 pl-5 text-sm">
+              <li>Open <a className="underline" href="https://search.google.com/search-console" target="_blank" rel="noreferrer">Search Console</a> and paste the post&apos;s URL in the search bar at the top.</li>
+              <li>Read what it says, then record it here.</li>
+            </ol>
+            <Field label="What does Search Console say?">
+              <Choice<"yes" | "no"> value={ix.indexed} onChange={(v) => setIx({ ...ix, indexed: v })} options={[{ value: "yes", label: "URL is on Google", hint: "Indexed" }, { value: "no", label: "URL is not on Google", hint: "Not indexed" }]} />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Google-selected canonical (optional)" hint="Under 'Page indexing' in the inspection result."><Input value={ix.googleCanonical} placeholder={row.post.link} onChange={(e) => setIx({ ...ix, googleCanonical: e.target.value })} /></Field>
+              <Field label="Checked on"><Input type="date" value={ix.checkedOn} onChange={(e) => setIx({ ...ix, checkedOn: e.target.value })} /></Field>
+            </div>
+            <Button disabled={busy !== null || !ix.indexed} onClick={() => send("indexing", { section: "indexing", coverageState: ix.indexed === "yes" ? "Submitted and indexed" : "Not indexed", googleCanonical: ix.googleCanonical, checkedOn: ix.checkedOn }, "Saved step 3.")}>{spin("indexing")} Save</Button>
+          </>
+        )}
+      </Step>
 
       {/* 4. Performance */}
-      <section className="space-y-3 border-t pt-5">
-        <header className="flex items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold"><TrendingUp className="size-4" /> 4. Performance after the update</h3>
-          <Pill r={row.tracks.performance} passed="Reviewed" />
-        </header>
-        <p className="text-xs text-muted-foreground">{row.tracks.performance.summary}</p>
-        {perf?.baseline ? <MetricsTable m={perf.baseline} title="Before (baseline)" /> : (
-          <Button size="sm" variant="outline" disabled={noGsc || busy !== null} onClick={() => send("baseline", { section: "gsc", action: "baseline" }, "Baseline recorded.")}>{spin("baseline")} Record baseline (last 28 days)</Button>
-        )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Update went live on" hint={row.post.modified ? `Last change in WordPress: ${row.post.modified.slice(0, 10)}` : undefined}>
+      <Step n={4} title="Performance after the update" question="Did clicks and CTR improve after the update?" r={row.tracks.performance} open={open === 4} onToggle={() => toggle(4)}>
+        <ol className="space-y-4">
+          <li className="space-y-2">
+            <p className="text-sm font-medium">a. Numbers before the edit</p>
+            {perf?.baseline ? <Numbers m={perf.baseline} title="Before" /> : noGsc ? (
+              <p className="text-xs text-muted-foreground">Needs Search Console. When it is connected, this is saved automatically before the agents edit the post.</p>
+            ) : (
+              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => send("baseline", { section: "gsc", action: "baseline" }, "Saved the 'before' numbers.")}>{spin("baseline")} Save the last 28 days now</Button>
+            )}
+          </li>
+          <li className="space-y-2">
+            <p className="text-sm font-medium">b. Date the update went live</p>
             <div className="flex gap-2">
-              <Input type="date" value={pf.publishedAt} onChange={(e) => setPf({ ...pf, publishedAt: e.target.value })} />
-              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => send("published", { section: "performance", publishedAt: pf.publishedAt || null }, "Saved the publication date.")}>{spin("published")} Save</Button>
+              <Input type="date" className="max-w-48" value={pf.publishedAt} onChange={(e) => setPf({ ...pf, publishedAt: e.target.value })} />
+              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => send("published", { section: "performance", publishedAt: pf.publishedAt || null }, "Saved the date.")}>{spin("published")} Save date</Button>
             </div>
-          </Field>
-          {row.afterReadyOn && <Field label="Equal after-window complete on"><p className="pt-2 text-sm">{row.afterReadyOn}</p></Field>}
-        </div>
-        {perf?.baseline && perf.publishedAt && !perf.after && (
-          <Button size="sm" variant="outline" disabled={noGsc || busy !== null || (row.afterReadyOn ? row.afterReadyOn > today : true)} onClick={() => send("measure", { section: "gsc", action: "measure" }, "Measured the period after the update.")}>{spin("measure")} Measure after the update</Button>
-        )}
-        {perf?.after && <MetricsTable m={perf.after} title="After" />}
+            {row.post.modified && <p className="text-xs text-muted-foreground">Last changed in WordPress on {row.post.modified.slice(0, 10)}.</p>}
+          </li>
+          <li className="space-y-2">
+            <p className="text-sm font-medium">c. Numbers after the update</p>
+            {perf?.after ? <Numbers m={perf.after} title="After" /> : row.afterReadyOn ? (
+              row.afterReadyOn > today ? <p className="text-xs text-muted-foreground">Ready on {row.afterReadyOn}, once Google has the same number of days after the update.</p>
+              : noGsc ? <p className="text-xs text-muted-foreground">Ready, but it needs Search Console to measure.</p>
+              : <Button size="sm" disabled={busy !== null} onClick={() => send("measure", { section: "gsc", action: "measure" }, "Measured the 'after' numbers.")}>{spin("measure")} Measure now</Button>
+            ) : <p className="text-xs text-muted-foreground">Available after a and b are done.</p>}
+          </li>
+        </ol>
         {cmp && (
           <div className="space-y-2 rounded-lg border p-3 text-sm">
-            <p className={cn("flex items-center gap-2 font-medium", cmp.ctrFell ? "text-warning-ink" : "text-success")}>{cmp.ctrFell ? <TrendingDown className="size-4" /> : <TrendingUp className="size-4" />} {cmp.advice}</p>
+            <p className={cn("flex items-start gap-2 font-medium", cmp.ctrFell ? "text-warning-ink" : "text-success")}>{cmp.ctrFell ? <TrendingDown className="mt-0.5 size-4 shrink-0" /> : <TrendingUp className="mt-0.5 size-4 shrink-0" />} {cmp.advice}</p>
             <table className="w-full text-xs">
-              <thead className="text-left text-muted-foreground"><tr><th className="p-1">Query</th><th className="p-1 text-right">Position before → after</th><th className="p-1 text-right">CTR before → after</th></tr></thead>
+              <thead className="text-left text-muted-foreground"><tr><th className="p-1">Search</th><th className="p-1 text-right">Position</th><th className="p-1 text-right">CTR</th></tr></thead>
               <tbody>
                 {cmp.queryChanges.map((q) => (
                   <tr key={q.query} className="border-t">
@@ -274,88 +363,116 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
               </tbody>
             </table>
             <div className="flex flex-wrap items-end gap-2 pt-2">
-              <Field label="Reviewed by"><Input value={pf.reviewedBy} onChange={(e) => setPf({ ...pf, reviewedBy: e.target.value })} /></Field>
-              <Button size="sm" disabled={busy !== null || !pf.reviewedBy.trim()} onClick={() => send("reviewed", { section: "performance", reviewedBy: pf.reviewedBy, notes: pf.notes }, "Marked the comparison as reviewed.")}>{spin("reviewed")} Mark reviewed</Button>
+              <div className="min-w-40 flex-1"><Field label="Reviewed by"><Input value={pf.reviewedBy} onChange={(e) => setPf({ ...pf, reviewedBy: e.target.value })} /></Field></div>
+              <Button disabled={busy !== null || !pf.reviewedBy.trim()} onClick={() => send("reviewed", { section: "performance", reviewedBy: pf.reviewedBy }, "Marked as reviewed.")}>{spin("reviewed")} Mark reviewed</Button>
             </div>
           </div>
         )}
-      </section>
+      </Step>
     </div>
   );
 }
 
 /* ------------------------------------------------------------ the tab ------------------------------------------------------------ */
 
+const nextStep = (r: WpVerifyRow) => CHECKS.find((c) => r.tracks[c.key].status !== "verified")?.next ?? null;
+
 export function BlogVerification({ siteId }: { siteId: string }) {
   const { data, error, loading, reload } = useApi(() => api.wpVerify(siteId), [siteId]);
   const [open, setOpen] = useState<number | null>(null);
-  const [filter, setFilter] = useState<string | null>(null);
-  const counts = useMemo(() => {
-    const c: Record<string, Record<VStatus, number>> = {};
-    for (const t of TRACKS) c[t.key] = { verified: 0, pending: 0, not_verified: 0, failed: 0 };
-    for (const r of data?.rows ?? []) for (const t of TRACKS) c[t.key][r.tracks[t.key].status]++;
-    return c;
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  const done = useMemo(() => {
+    const rows = data?.rows ?? [];
+    const n = (k: TrackKey) => rows.filter((r) => r.tracks[k].status === "verified").length;
+    return [
+      { label: "SEO fixes verified", value: n("seoFixes") },
+      { label: "Editorial review passed", value: n("editorial") },
+      { label: "Search performance reviewed", value: n("performance") },
+    ];
   }, [data]);
 
   if (loading && !data) return <LoadingSkeleton variant="table" />;
   if (error) return <ErrorState title="Could not load verification" error={error} onRetry={reload} />;
   if (!data) return null;
   const row = data.rows.find((r) => r.post.id === open) ?? null;
-  const rows = filter ? data.rows.filter((r) => TRACKS.some((t) => `${t.key}:${r.tracks[t.key].status}` === filter)) : data.rows;
+  const total = data.rows.length;
+  const rows = onlyOpen ? data.rows.filter((r) => nextStep(r) !== null) : data.rows;
 
   return (
     <SectionCard
-      title="Per-post verification"
-      description="Four checks beside AuditPilot's own: search intent and demand, editorial sign-off, Google indexing, and performance after the update. Pending = a review or new data is still due; Not verified = the evidence or access is not available."
-      actions={<Button asChild size="sm" variant="outline"><a href={`/api/wordpress/sites/${encodeURIComponent(siteId)}/verify/export`}><Download className="size-4" /> CSV</a></Button>}
+      title="Verification"
+      description="After a post is fixed, four more checks confirm it is right for readers and for Google. Click a post to work through them."
+      actions={<Button asChild size="sm" variant="outline"><a href={`/api/wordpress/sites/${encodeURIComponent(siteId)}/verify/export`}><Download className="size-4" /> Download CSV</a></Button>}
     >
-      {data.needsAudit && <p className="mb-3 text-sm text-warning-ink">Run an audit of this blog to list its posts here.</p>}
-      <p className={cn("mb-4 flex items-center gap-2 text-xs", data.gsc.connected ? "text-success" : "text-muted-foreground")}>
-        <ShieldCheck className="size-4" /> {data.gsc.connected ? `Search Console connected (${data.gsc.property}).` : `Search Console not available: ${data.gsc.reason}.`}
-      </p>
+      {data.needsAudit && <p className="mb-4 rounded-lg bg-warning-soft p-3 text-sm text-warning-ink">Click <b>Audit now</b> at the top of the page to list this blog&apos;s posts here.</p>}
+
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        {TRACKS.map((t) => (
-          <div key={t.key} className="rounded-xl border p-3">
-            <p className="text-xs font-medium text-muted-foreground">{t.label}</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {(["verified", "pending", "not_verified", "failed"] as VStatus[]).filter((s) => counts[t.key][s] > 0).map((s) => (
-                <button key={s} onClick={() => setFilter(filter === `${t.key}:${s}` ? null : `${t.key}:${s}`)} className={cn("rounded-full px-2 py-0.5 text-xs font-medium", TONE[s], filter === `${t.key}:${s}` && "ring-2 ring-ring")}>
-                  {counts[t.key][s]} {s === "verified" ? t.passed : STATUS_LABEL[s]}
-                </button>
-              ))}
-            </div>
+        {done.map((d) => (
+          <div key={d.label} className="rounded-xl border p-4">
+            <p className="text-2xl font-semibold">{d.value}<span className="text-base font-normal text-muted-foreground"> / {total}</span></p>
+            <p className="text-sm text-muted-foreground">{d.label}</p>
           </div>
         ))}
       </div>
-      <div className="-mx-4 -mb-4 overflow-x-auto border-t">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-            <tr><th className="p-3">Post</th><th className="p-3">SEO fixes</th><th className="p-3">Intent</th><th className="p-3">Editorial</th><th className="p-3">Indexing</th><th className="p-3">Performance</th></tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.post.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => setOpen(r.post.id)}>
-                <td className="max-w-[18rem] p-3">
-                  <p className="truncate font-medium">{r.post.title}</p>
-                  <a href={r.post.link} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="flex items-center gap-1 truncate text-xs text-muted-foreground hover:underline">{r.post.link} <ExternalLink className="size-3 shrink-0" /></a>
-                </td>
-                <td className="p-3"><Pill r={r.tracks.seoFixes} /></td>
-                <td className="p-3"><Pill r={r.tracks.intent} /></td>
-                <td className="p-3"><Pill r={r.tracks.editorial} passed="Passed" /></td>
-                <td className="p-3"><Pill r={r.tracks.indexing} /></td>
-                <td className="p-3"><Pill r={r.tracks.performance} passed="Reviewed" /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        {(["verified", "pending", "not_verified"] as VStatus[]).map((s) => (
+          <span key={s} className="flex items-center gap-1.5"><Pill r={{ status: s, summary: MEANING[s] }} /> {MEANING[s]}</span>
+        ))}
       </div>
+
+      {!data.gsc.connected && (
+        <p className="mb-4 rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
+          Google Search Console is not available for this blog ({data.gsc.reason}), so Google data shows as Not verified. You can still fill in the checks by hand.{" "}
+          <Link href="/settings" className="underline">Connect it in Settings</Link>
+        </p>
+      )}
+
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium">{rows.length} {onlyOpen ? "posts with work left" : "posts"}</p>
+        <Button size="sm" variant="ghost" onClick={() => setOnlyOpen(!onlyOpen)}>{onlyOpen ? "Show all posts" : "Show only posts with work left"}</Button>
+      </div>
+
+      <ul className="divide-y rounded-xl border">
+        {rows.map((r) => {
+          const next = nextStep(r);
+          return (
+            <li key={r.post.id}>
+              <button type="button" onClick={() => setOpen(r.post.id)} className="flex w-full flex-col gap-3 p-4 text-left hover:bg-muted/30 md:flex-row md:items-center">
+                <span className="min-w-0 md:w-[34%]">
+                  <span className="block truncate font-medium">{r.post.title}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{r.post.link}</span>
+                </span>
+                <span className="flex flex-wrap gap-1.5 md:flex-1">
+                  {CHECKS.map((c) => {
+                    const t = r.tracks[c.key];
+                    const Icon = ICON[t.status];
+                    return (
+                      <span key={c.key} title={`${c.short}: ${STATUS_LABEL[t.status]}. ${t.summary}`} className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs", TONE[t.status])}>
+                        <Icon className="size-3" /> {c.short}
+                      </span>
+                    );
+                  })}
+                </span>
+                <span className="flex items-center gap-2 text-sm md:w-[20%] md:justify-end">
+                  <span className={cn(next ? "text-foreground" : "text-success")}>{next ? `Next: ${next}` : "All checks done"}</span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
       <Sheet open={row !== null} onOpenChange={(v) => !v && setOpen(null)}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           {row && (
             <>
               <SheetHeader>
                 <SheetTitle>{row.post.title}</SheetTitle>
-                <SheetDescription><a href={row.post.link} target="_blank" rel="noreferrer" className="underline">{row.post.link}</a> · {row.post.words} words</SheetDescription>
+                <SheetDescription>
+                  <a href={row.post.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline">Open the post <ExternalLink className="size-3" /></a> · {row.post.words} words
+                </SheetDescription>
               </SheetHeader>
               <div className="px-4">
                 <PostPanel key={`${row.post.id}-${row.record?.updatedAt ?? ""}`} siteId={siteId} row={row} view={data} onSaved={reload} />

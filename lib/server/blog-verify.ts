@@ -61,7 +61,7 @@ const isLocal = (url: string) => {
 
 export async function gscAccess(siteUrl: string, deps: GscDeps = {}): Promise<GscAccess> {
   const sa = deps.sa === undefined ? readServiceAccount() : deps.sa;
-  if (!sa) return { connected: false, property: null, reason: "Search Console is not connected in Settings" };
+  if (!sa) return { connected: false, property: null, reason: "not set up in Settings yet" };
   if (isLocal(siteUrl)) return { connected: false, property: null, reason: "a local test blog is not in Search Console" };
   try {
     const props = await listProperties({ ...deps, sa });
