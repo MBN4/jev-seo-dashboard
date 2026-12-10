@@ -179,7 +179,7 @@ interface SaRow {
   position: number;
 }
 
-async function query(site: string, body: Record<string, unknown>, deps: GscDeps): Promise<SaRow[]> {
+export async function query(site: string, body: Record<string, unknown>, deps: GscDeps): Promise<SaRow[]> {
   const r = await call<{ rows?: SaRow[] }>(`${API}/sites/${encodeURIComponent(site)}/searchAnalytics/query`, deps, { dataState: "all", ...body });
   return r.rows ?? [];
 }

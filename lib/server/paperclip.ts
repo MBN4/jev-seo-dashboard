@@ -91,6 +91,20 @@ function write(s: Store) {
   writeAtomic(file(), JSON.stringify(s, null, 2));
 }
 
+/** Every issue of one blog sent to Paperclip (key without the site prefix), for per-post verification. */
+export function sentRecords(siteId: string): Array<{ key: string; sentAt: string; closedAt: string | null; reopenedAt: string | null; action: string | null; writeKind: string | null }> {
+  return Object.entries(read().sent)
+    .filter(([, s]) => s.siteId === siteId)
+    .map(([k, s]) => ({
+      key: k.slice(siteId.length + 1),
+      sentAt: s.sentAt,
+      closedAt: s.closedAt ?? null,
+      reopenedAt: s.reopenedAt ?? null,
+      action: s.issue?.action ?? null,
+      writeKind: (s.issue?.fix as { write?: { kind?: string } } | undefined)?.write?.kind ?? null,
+    }));
+}
+
 export function paperclipSettings() {
   const s = read().settings;
   return { ...s, hasApiKey: fs.existsSync(keyFile()) };
@@ -180,6 +194,8 @@ export function issueMarkdown(issue: WpIssue, site: { url: string; name: string 
 export interface SendResult {
   created: Array<{ key: string; identifier: string | null; role: Role }>;
   skipped: Array<{ key: string; reason: string }>;
+  /** Posts whose Search Console baseline was recorded just before this send */
+  baselines?: number;
 }
 
 /** Create Paperclip issues for the given issue keys (default: every open issue not yet sent). */
@@ -193,6 +209,16 @@ export async function sendToPaperclip(siteId: string, keys: string[] | null, dep
   const approvals = approvalsFor(siteId);
   const pick = keys ? audit.issues.filter((i) => keys.includes(i.key)) : audit.issues;
   const out: SendResult = { created: [], skipped: [] };
+  // Before any post changes: record its Search Console baseline (clicks, CTR, position, queries) when available.
+  const editing = pick.filter((i) => !i.advice && (i.object.type === "post" || i.object.type === "page") && !(store.sent[`${siteId}|${i.key}`] && !store.sent[`${siteId}|${i.key}`].closedAt)).map((i) => i.object.id);
+  if (editing.length) {
+    try {
+      const { baselinesBeforeEdit } = await import("./blog-verify");
+      out.baselines = await baselinesBeforeEdit(siteId, editing);
+    } catch {
+      /* never blocks sending fixes */
+    }
+  }
   for (const issue of pick) {
     const id = `${siteId}|${issue.key}`;
     const prev = store.sent[id];

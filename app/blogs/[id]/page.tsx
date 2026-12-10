@@ -8,6 +8,7 @@ import { AlertTriangle, ArrowRight, Bot, Globe, Lightbulb, CheckCircle2, Clock, 
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FixHistory, OfflineBanner } from "@/components/blogs/fix-history";
+import { BlogVerification } from "@/components/blogs/verification";
 import { AgentAvatar, Countdown, Elapsed, LogStream, span, useNow } from "@/components/blogs/live";
 import { EASE } from "@/components/motion/primitives";
 import { Button } from "@/components/ui/button";
@@ -335,6 +336,7 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
   const [tab, setTab] = useState("fix");
   useEffect(() => {
     if (window.location.hash === "#history") setTab("history");
+    if (window.location.hash === "#verify") setTab("verify");
   }, []);
 
   const issues = useMemo(() => [...(data?.audit?.issues ?? [])].sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.check.localeCompare(b.check)), [data]);
@@ -568,13 +570,16 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
             <p key={n} className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft/50 p-3 text-sm text-warning-ink"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {n}</p>
           ))}
 
-          <Tabs value={tab} onValueChange={(v) => { setTab(v); window.history.replaceState(null, "", v === "history" ? "#history" : window.location.pathname); }}>
+          <Tabs value={tab} onValueChange={(v) => { setTab(v); window.history.replaceState(null, "", v === "fix" ? window.location.pathname : `#${v}`); }}>
             <TabsList className="h-auto w-full justify-start gap-1 rounded-2xl p-1.5 sm:w-auto">
               <TabsTrigger value="fix" className="gap-2 rounded-xl px-4 py-2.5 text-sm data-[state=active]:shadow-md">
                 <ListTodo className="size-4" /> What needs fixing <span className="rounded-full bg-muted px-2 text-xs">{issues.length}</span>
               </TabsTrigger>
               <TabsTrigger value="history" className="gap-2 rounded-xl px-4 py-2.5 text-sm data-[state=active]:shadow-md">
                 <ShieldCheck className="size-4" /> Fix history <span className="rounded-full bg-muted px-2 text-xs">{Object.keys(sent).length}</span>
+              </TabsTrigger>
+              <TabsTrigger value="verify" className="gap-2 rounded-xl px-4 py-2.5 text-sm data-[state=active]:shadow-md">
+                <CheckCircle2 className="size-4" /> Verification
               </TabsTrigger>
             </TabsList>
             <TabsContent value="fix" className="mt-4">
@@ -632,6 +637,9 @@ export default function BlogDetailPage({ params }: { params: Promise<{ id: strin
             </TabsContent>
             <TabsContent value="history" className="mt-4">
               <FixHistory siteId={id} />
+            </TabsContent>
+            <TabsContent value="verify" className="mt-4">
+              <BlogVerification siteId={id} />
             </TabsContent>
           </Tabs>
         </>

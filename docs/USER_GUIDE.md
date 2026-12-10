@@ -187,6 +187,17 @@ The first day shows only what is open. Comparisons start from the second report.
 5. Blogs are re-audited every day (the page shows **Next audit in …**). Fixes that did not stick are reopened in Paperclip.
 6. The **Full SEO audit** card shows the full crawl of the blog's host (Google checklist, Site Explorer, Technical SEO, Extra checks), with buttons to open each. SEO titles and links inside posts that it finds are sent to the agents like other issues. Everything else is listed under **Advice from the full SEO audit** for a person or developer. See [WORDPRESS.md](WORDPRESS.md#the-full-seo-audit-of-each-blog).
 
+### Verification: four checks per post
+
+Open a blog and choose the **Verification** tab. Every post has five statuses: SEO fixes (from AuditPilot), Intent, Editorial, Indexing and Performance. Click a post to fill them in:
+
+1. **Intent:** click "Load Search Console queries", search the main query in Google, and write the primary query, the reader's intent and the gap to fix. Add Semrush or Keyword Planner volume if you have it.
+2. **Editorial:** the reviewer ticks the boxes, writes the sources they checked, picks "Passed" and saves.
+3. **Indexing:** after the update is live, click "Inspect URL" (or copy the result from Search Console's URL Inspection by hand).
+4. **Performance:** record the baseline before editing (done automatically when fixes are sent and Search Console is connected), enter the date the update went live, and click "Measure" when the app says the data is ready. Then review the comparison.
+
+**Pending** means a review or new data is still due. **Not verified** means the evidence or access is missing. Download everything with **CSV**.
+
 ### Fix history: check what the agents changed
 
 Choose **Fix History** in the sidebar to see the fixes for every blog in one place, or open a blog and choose its **Fix history** tab. Every issue sent to Paperclip is listed, newest first, grouped by day, with:

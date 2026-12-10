@@ -59,6 +59,19 @@ The same full audit used for websites (Google checklist, Site Explorer, Technica
 - A fix made since the crawl (a new SEO title, a corrected link) counts as fixed straight away; the next crawl confirms it.
 - The crawl only works on public sites. For the local test WordPress, the blog page says so and only the WordPress checks run.
 
+## Per-blog verification
+
+The **Verification** tab of each blog records four checks per post URL, next to AuditPilot's own checks. Each has a status: **Verified**, **Pending** (a review or new data is still due), **Not verified** (the evidence or access is not available) or **Failed** (indexing only: Google reports the URL as not indexed).
+
+1. **Search intent and keyword demand.** Load the post's top Search Console queries (last 28 complete days), look at the search results, and optionally note demand from Semrush or Google Keyword Planner. Record the primary query, the reader's intent (informational, commercial, transactional, navigational) and the gap the update should address. Verified only when there is evidence: Search Console queries, a demand figure or a search-results note.
+2. **Editorial sign-off.** A reviewer ticks: answers the main question, facts and steps checked against sources, examples accurate, and (when the agents added sections) AI-added sections checked for repetition. Records reviewer and review date. Verified only when everything is ticked and the result is "Passed".
+3. **Google indexing.** URL Inspection in Search Console: coverage state, verdict, Google-selected canonical, last crawl. Kept separate from AuditPilot's re-audit. Pending when Google last crawled the post before the update went live. Without Search Console the result can be recorded by hand from URL Inspection.
+4. **Performance after the update.** A baseline (clicks, impressions, CTR, average position, top 25 queries) is recorded before editing: automatically when fixes are sent to the agents (if Search Console is connected), or with "Record baseline". Log the date the update went live; an equal window after it can be measured once its data is complete (Search Console lags about 3 days). If CTR falls, the comparison lists which queries lost position or CTR before another edit is recommended. Verified once someone reviews the comparison.
+
+The three tracks (**SEO fixes verified**, **Editorial review passed**, **Search performance reviewed**) are counted separately. Records are stored in `data/wordpress/verify/<siteId>.json`. "CSV" downloads one row per URL with every status and its evidence.
+
+A local test blog (localhost) is never a Search Console property, so its Search Console checks show Not verified.
+
 ## Safety rules
 
 - **Deletions need your approval.** Tick **Approve deletion** on the blog page. Unapproved deletions are never sent.

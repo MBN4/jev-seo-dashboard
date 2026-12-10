@@ -148,6 +148,9 @@ Application passwords and the Paperclip API key are never returned.
 | `POST /api/wordpress/sites/{id}/audit` | Audit now, verify/reopen Paperclip issues, and (with auto-fix on) send new ones: `{ at, issues, paperclip{verified[], reopened[]}, sent, sendError }` |
 | `POST /api/wordpress/sites/{id}/approvals` | `{ keys[], approved }`. Only deletion issues of the latest audit (422 otherwise). With auto-fix on, approved deletions are sent to Paperclip at once: `{ approvals, sent, sendError }`. |
 | `POST /api/wordpress/sites/{id}/paperclip` | `{ keys? }`. Creates Paperclip issues: `{ created[{key, identifier, role}], skipped[{key, reason}] }`. Unapproved deletions and already-open issues are skipped. |
+| `GET /api/wordpress/sites/{id}/verify` | Per-post verification: `{ site, auditedAt, needsAudit, gsc{connected, property, reason}, rows[{post, seo{audited, open, fixed, waiting}, aiSections, record, tracks{seoFixes, intent, editorial, indexing, performance: {status, summary}}, afterReadyOn}] }`. Status is `verified`, `pending`, `not_verified` or `failed`. |
+| `GET /api/wordpress/sites/{id}/verify/export` | CSV, one row per post URL with each check's status and evidence |
+| `PATCH /api/wordpress/sites/{id}/verify/{postId}` | Save one check: `{section:"intent"\|"editorial"\|"indexing"\|"performance", ...}`, or run a Search Console step: `{section:"gsc", action:"queries"\|"inspect"\|"baseline"\|"replace-baseline"\|"measure"}`. 412 when Search Console is not available for the blog; 409 when a baseline exists, the after-window is not complete yet, or there is nothing to review. |
 | `GET /api/paperclip/settings` | `{ url, companyId, agents{Content, Media, Technical}, hasApiKey }` |
 | `PUT /api/paperclip/settings` | `{ url?, companyId?, agents?, apiKey? }` (`apiKey: null` removes it) |
 | `GET /api/paperclip/directory` | Live from Paperclip: `{ companies[{id, name, prefix}], agents[{id, name, role, title, status, adapter}] }` |

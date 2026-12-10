@@ -7,7 +7,7 @@ import { writeAtomic } from "./state";
 import { validateAuditTarget } from "./url-guard";
 import { fullAuditForBlog, hostDomain, type FullAuditDeps } from "./blog-site-audit";
 import type { FullAuditSummary } from "@/lib/blog-full-audit";
-import { internalLinks, runWpChecks, type WpCheckDef, type WpData, type WpImage, type WpIssue, type WpPost, type WpTerm } from "@/lib/wp-checks";
+import { internalLinks, runWpChecks, wordCount, type WpCheckDef, type WpData, type WpImage, type WpIssue, type WpPost, type WpTerm } from "@/lib/wp-checks";
 
 /**
  * WordPress blogs: connections (site URL + user + application password), reading content through
@@ -237,6 +237,19 @@ export interface WpAudit {
   full?: (FullAuditSummary & { running: boolean }) | null;
   /** Titles and explanations of the full-crawl checks used in `issues` */
   checkDefs?: Record<string, WpCheckDef>;
+  /** Every published post and page, in short (for per-post verification) */
+  posts?: WpPostSummary[];
+}
+
+export interface WpPostSummary {
+  id: number;
+  type: "post" | "page";
+  title: string;
+  link: string;
+  /** Last change in WordPress (UTC, YYYY-MM-DDTHH:MM:SS) */
+  modified: string | null;
+  words: number;
+  focusKeyword: string;
 }
 
 interface RawPost {
@@ -249,6 +262,7 @@ interface RawPost {
   content: { raw?: string; rendered?: string };
   meta?: Record<string, string>;
   featured_media: number;
+  modified_gmt?: string;
   yoast_head_json?: { description?: string };
 }
 
@@ -261,7 +275,7 @@ export async function auditWpSite(site: WpSite, deps: WpDeps = {}): Promise<WpAu
   } catch (e) {
     throw e instanceof WpError ? e : new WpError(502, (e as Error).message);
   }
-  const fields = "id,type,link,slug,status,title,content,meta,featured_media,yoast_head_json";
+  const fields = "id,type,link,slug,status,title,content,meta,featured_media,modified_gmt,yoast_head_json";
   const [rawPosts, rawPages] = await Promise.all([
     allPages<RawPost>(site, `wp-json/wp/v2/posts?context=edit&status=publish&_fields=${fields}`, deps),
     allPages<RawPost>(site, `wp-json/wp/v2/pages?context=edit&status=publish&_fields=${fields}`, deps),
@@ -277,7 +291,7 @@ export async function auditWpSite(site: WpSite, deps: WpDeps = {}): Promise<WpAu
     status: p.status,
     title: (p.title.raw ?? p.title.rendered ?? "").trim(),
     content: p.content.raw ?? p.content.rendered ?? "",
-    meta: { _yoast_wpseo_metadesc: p.meta?._yoast_wpseo_metadesc ?? (info!.connector ? "" : (p.yoast_head_json?.description ?? "")), _yoast_wpseo_title: p.meta?._yoast_wpseo_title ?? "" },
+    meta: { _yoast_wpseo_metadesc: p.meta?._yoast_wpseo_metadesc ?? (info!.connector ? "" : (p.yoast_head_json?.description ?? "")), _yoast_wpseo_title: p.meta?._yoast_wpseo_title ?? "", _yoast_wpseo_focuskw: p.meta?._yoast_wpseo_focuskw ?? "" },
     featured_media: p.featured_media,
   }));
 
@@ -323,6 +337,10 @@ export async function auditWpSite(site: WpSite, deps: WpDeps = {}): Promise<WpAu
     issues: [...wpIssues, ...full.issues],
     full: full.full,
     checkDefs: full.defs,
+    posts: posts.map((p) => {
+      const raw = [...rawPosts, ...rawPages].find((r) => r.id === p.id);
+      return { id: p.id, type: p.type, title: p.title, link: p.link, modified: raw?.modified_gmt ?? null, words: wordCount(p.content), focusKeyword: p.meta._yoast_wpseo_focuskw ?? "" };
+    }),
   };
   ensureDir(auditDir(site.id));
   writeAtomic(path.join(auditDir(site.id), `${audit.at.replace(/[:.]/g, "-")}.json`), JSON.stringify(audit));

@@ -9,6 +9,16 @@ import type { FixHistoryEntry, LiveAgent, LiveIssue, SendResult, PaperclipSettin
 export type { FixHistoryEntry };
 export interface FixHistoryData { online: boolean; url: string; entries: FixHistoryEntry[] }
 import type { BlogActivity } from "@/lib/server/blog-pipeline";
+import type { verificationView } from "@/lib/server/blog-verify";
+import type { PostVerification } from "@/lib/blog-verify";
+export type WpVerifyView = Awaited<ReturnType<typeof verificationView>>;
+export type WpVerifyRow = WpVerifyView["rows"][number];
+export type VerifyPatch =
+  | { section: "intent"; primaryQuery: string; intent: string; serpNote: string; gap: string; demand: { source: string; volume: string; note: string } | null; by: string }
+  | { section: "editorial"; reviewer: string; reviewDate: string; answersMainQuestion: boolean; factsVerified: boolean; sources: string; examplesAccurate: boolean; aiSectionsChecked: boolean | null; result: string; notes: string }
+  | { section: "indexing"; coverageState: string; googleCanonical: string; checkedOn: string }
+  | { section: "performance"; publishedAt?: string | null; reviewedBy?: string; notes?: string }
+  | { section: "gsc"; action: "queries" | "inspect" | "baseline" | "replace-baseline" | "measure" };
 import type { WP_CHECKS } from "@/lib/wp-checks";
 import type { GscAlert, MetricRow, SitemapInfo, kpis as gscKpis, opportunities as gscOpportunities, indexing as gscIndexing } from "@/lib/gsc-insights";
 
@@ -209,6 +219,8 @@ export const api = {
   wpRetry: (id: string, key: string) => request<{ retried: boolean }>(`/api/wordpress/sites/${enc(id)}/retry`, { method: "POST", body: JSON.stringify({ key }) }),
   wpAnswer: (id: string, key: string, answer: "done" | "wont") => request<{ answered: string }>(`/api/wordpress/sites/${enc(id)}/answer`, { method: "POST", body: JSON.stringify({ key, answer }) }),
   wpLive: () => request<WpLive>(`/api/wordpress/live`),
+  wpVerify: (id: string) => request<WpVerifyView>(`/api/wordpress/sites/${enc(id)}/verify`),
+  wpVerifySave: (id: string, postId: number, body: VerifyPatch) => request<{ record: PostVerification }>(`/api/wordpress/sites/${enc(id)}/verify/${postId}`, { method: "PATCH", body: JSON.stringify(body) }),
   wpUpdate: (id: string, body: { autoFix?: boolean; name?: string }) => request<{ site: WpSite & { autoFix: boolean } }>(`/api/wordpress/sites/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
   setSiteAudits: (siteAudits: boolean) => request<{ keepAuditDays: number | null; siteAudits: boolean }>(`/api/monitor/settings`, { method: "PATCH", body: JSON.stringify({ siteAudits }) }),
   wpRemove: (id: string) => request<{ removed: boolean }>(`/api/wordpress/sites/${enc(id)}`, { method: "DELETE" }),
