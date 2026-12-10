@@ -458,10 +458,23 @@ async function writeJob(fix) {
       log(`${round ? `the post has ${have} words; ` : ""}asking the AI writer for about ${need} words of new sections`);
       const raw = await ask(
         `You are a careful blog editor improving thin WordPress posts for SEO.\n${RULES}`,
-        `This blog ${job.postType} is too short: it has ${have} words and needs at least ${job.minWords}.\n\nTitle: ${title}\n\nThe ${job.postType} so far (plain text):\n${plainOf(html + added).slice(0, 6000)}\n\nWrite about ${need} words of NEW sections to add at the end. Each section has an <h2> or <h3> heading and paragraphs or a list. Cover what the post does not cover yet: why it matters, practical steps, how to apply it, common mistakes, a short checklist. Do not repeat what is already there. Stay on the topic of the title.\nUse only these tags: h2, h3, p, ul, ol, li, strong, em. No links. No images.\n\nReply with the new HTML sections only, no explanation, no code fences.`,
+        `This blog ${job.postType} is too short: it has ${have} words and needs at least ${job.minWords}.\n\nTitle: ${title}\n\nThe ${job.postType} so far (plain text):\n${plainOf(html + added).slice(0, 6000)}\n\nWrite about ${need} words of NEW sections to add at the end. Each section has an <h2> or <h3> heading and paragraphs or a list. Cover what the post does not cover yet: why it matters, practical steps, how to apply it, common mistakes, a short checklist. Do not repeat what is already there. Do not reuse these headings: ${[...(html + added).matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)].map((m) => plainOf(m[1])).join("; ") || "(none yet)"}. Stay on the topic of the title.\nUse only these tags: h2, h3, p, ul, ol, li, strong, em. No links. No images.\n\nReply with the new HTML sections only, no explanation, no code fences.`,
         "medium",
       );
-      const more = clean(raw);
+      // Small models repeat themselves: drop any new section whose heading the post already has.
+      const seen = new Set([...(html + added).matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)].map((m) => plainOf(m[1]).toLowerCase()));
+      const more = clean(raw)
+        .split(/(?=<h[23]>)/i)
+        .filter((sec) => {
+          const h = /^<h[23]>([\s\S]*?)<\/h[23]>/i.exec(sec);
+          if (!h) return true;
+          const k = plainOf(h[1]).toLowerCase();
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        })
+        .join("")
+        .trim();
       if (words(more) < 20) continue;
       added += `\n${blocks ? asBlocks(more) : more}`;
     }
