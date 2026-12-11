@@ -14,3 +14,12 @@ export const GET = handle(async (_req: Request, ctx: RouteCtx<{ id: string }>) =
     throw e;
   }
 });
+
+/** POST /api/wordpress/sites/{id}/verify -> run the automatic checks now (in the background). */
+export const POST = handle(async (_req: Request, ctx: RouteCtx<{ id: string }>) => {
+  const { id } = await ctx.params;
+  const { getWpSite } = await import("@/lib/server/wordpress");
+  if (!getWpSite(id)) return problem(404, "Blog not found.");
+  const { startAutoVerify } = await import("@/lib/server/blog-verify-auto");
+  return json({ started: startAutoVerify(id, { force: true }) }, 202);
+});

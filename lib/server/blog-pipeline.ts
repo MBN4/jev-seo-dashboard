@@ -91,5 +91,7 @@ export async function runBlogAudit(site: WpSite, deps: { fetcher?: typeof fetch;
       logActivity({ siteId: site.id, site: site.name, kind: "error", text: `Could not send to Paperclip: ${sendError}` });
     }
   }
+  // Fill in the per-post verification checks automatically (in the background; real runs only)
+  if (!deps.fetcher) await import("./blog-verify-auto").then((m) => m.startAutoVerify(site.id, { force: true })).catch(() => undefined);
   return { audit, paperclip, sent, sendError };
 }

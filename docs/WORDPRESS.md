@@ -72,6 +72,25 @@ The three tracks (**SEO fixes verified**, **Editorial review passed**, **Search 
 
 A local test blog (localhost) is never a Search Console property, so its Search Console checks show Not verified.
 
+### Automatic verification
+
+All four checks run by themselves after every blog audit (in the background), and on demand with **Run automatic checks now** on the Verification tab (`POST /api/wordpress/sites/{id}/verify`). A run is skipped if one finished less than 6 hours ago, unless it was started by an audit or the button. A record a person entered is never overwritten.
+
+- **Intent and demand:** the primary query is the post's Search Console query with the most impressions (otherwise the Yoast focus keyword, otherwise the title). Semrush (`phrase_this`) and Google Keyword Planner (Google Ads API `generateKeywordHistoricalMetrics`) add monthly searches, cost per click, competition and intent; results are cached 30 days in `data/integrations/demand-cache.json`. The gap lists searches whose words do not appear in the post. Refreshed every 7 days. With no source connected, nothing is saved and the check stays Not verified.
+- **Editorial:** the reviewer is "AuditPilot (automatic)". Passes when: the title or opening contains the main query's words and the post has headings; at least 300 words; no repeated headings, sentences or near-duplicate paragraphs; at least one example, list, table or code block; every outside link opens (each link goes through the same private-address guard as audits). It re-runs when the post changes or after 30 days. It cannot check that facts are true; a person can still review by hand.
+- **Indexing:** URL Inspection when there is no result, the result is older than 7 days, or Google last crawled before the update.
+- **Performance:** the publication date is the date the agents' fix was closed, otherwise the post's last change in WordPress. The baseline is the 28 days before it; the after-window is measured when complete and reviewed automatically with the comparison advice as the note.
+
+Each run is logged to `data/wordpress/verify/<siteId>.auto.json` (sources used, counts updated, problems).
+
+### Connect Semrush and Google Keyword Planner
+
+Settings → **Keyword data**. Keys are stored in `data/integrations/keys.json` (file mode 0600, never in the settings table, never returned by the API; only a masked hint is shown).
+
+- **Semrush:** paste the API key (Semrush → Subscription info → API units). Needs the Business plan or bought API units; about 10 units per new phrase.
+- **Google Keyword Planner:** needs a Google Ads manager account developer token with Basic access (test tokens return no volumes), a Google Cloud OAuth client of type *Web application* with the redirect URI shown on the page, and the Google Ads customer ID. Click **Connect Google Ads** to sign in; AuditPilot stores only the refresh token. The newest Google Ads API version that answers is detected and remembered.
+- **Country** sets which Semrush database and Keyword Planner location are used.
+
 ## Safety rules
 
 - **Deletions need your approval.** Tick **Approve deletion** on the blog page. Unapproved deletions are never sent.

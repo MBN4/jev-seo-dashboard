@@ -427,3 +427,17 @@ export function dueWpSite(now: number, everyHours = WP_AUDIT_EVERY_HOURS): WpSit
 export function markWpAttempt(id: string, now: number) {
   lastWpAttempt.set(id, now);
 }
+
+/** One post's current title and content (for the automatic editorial review). Read-only. */
+export async function fetchWpPost(siteId: string, postId: number, type: "post" | "page", deps: WpDeps = {}): Promise<{ title: string; content: string; link: string; modified: string | null }> {
+  const site = getWpSite(siteId);
+  if (!site) throw new WpError(404, "Blog not found.");
+  await guard(site.url);
+  const { data } = await wpJson<RawPost>(site, `wp-json/wp/v2/${type === "page" ? "pages" : "posts"}/${postId}?context=edit&_fields=id,link,title,content,modified_gmt`, deps);
+  return {
+    title: (data.title.raw ?? data.title.rendered ?? "").trim(),
+    content: data.content.raw ?? data.content.rendered ?? "",
+    link: data.link,
+    modified: data.modified_gmt ?? null,
+  };
+}

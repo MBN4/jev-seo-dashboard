@@ -151,6 +151,7 @@ export async function verificationView(siteId: string, deps: GscDeps = {}) {
     needsAudit: !audit || !audit.posts,
     gsc,
     rows,
+    auto: await import("./blog-verify-auto").then((m) => ({ last: m.lastAutoRun(siteId), running: m.autoRunning(siteId) })),
   };
 }
 
@@ -303,3 +304,8 @@ export async function baselinesBeforeEdit(siteId: string, postIds: number[], dep
 }
 
 export { postOfKey };
+
+/** Write part of a post's record (used by the automatic run). */
+export function patchRecord(siteId: string, postId: number, patch: Partial<Pick<PostVerification, "intent" | "editorial" | "indexing" | "performance">>) {
+  return save(siteId, postId, patch);
+}

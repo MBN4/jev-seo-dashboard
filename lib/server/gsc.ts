@@ -265,7 +265,7 @@ export async function inspectUrl(site: string, url: string, deps: GscDeps = {}):
         }
       : null,
     link: r.inspectionResult?.inspectionResultLink ?? null,
-    inspectedAt: new Date().toISOString(),
+    inspectedAt: new Date((deps.now ?? Date.now)()).toISOString(),
   };
 }
 

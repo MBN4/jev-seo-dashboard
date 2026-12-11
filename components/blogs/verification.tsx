@@ -1,8 +1,8 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { Check as CheckIcon, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Download, ExternalLink, Loader2, TrendingDown, TrendingUp, XCircle } from "lucide-react";
+import { Check as CheckIcon, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Download, ExternalLink, Loader2, Play, Sparkles, TrendingDown, TrendingUp, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,7 +13,7 @@ import { ErrorState } from "@/components/common/error-state";
 import { LoadingSkeleton } from "@/components/common/loading-skeleton";
 import { useApi } from "@/hooks/use-api";
 import { api, type VerifyPatch, type WpVerifyRow, type WpVerifyView } from "@/lib/api";
-import { compare, DEMAND_SOURCES, isoDay, STATUS_LABEL, type CheckResult, type Intent, type Metrics, type VStatus } from "@/lib/blog-verify";
+import { AUTO_REVIEWER, compare, DEMAND_SOURCES, isoDay, STATUS_LABEL, type CheckResult, type Intent, type Metrics, type VStatus } from "@/lib/blog-verify";
 import { cn } from "@/lib/utils";
 
 /* ------------------------------------------------------------ shared bits ------------------------------------------------------------ */
@@ -134,6 +134,25 @@ function Step({ n, title, question, r, open, onToggle, children }: { n: number; 
   );
 }
 
+/** Small "done by AuditPilot" label. */
+function AutoBadge({ children = "Automatic" }: { children?: React.ReactNode }) {
+  return <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"><Sparkles className="size-3" /> {children}</span>;
+}
+
+/** The manual form, folded away: the automatic run normally fills each step. */
+function ByHand({ children, openByDefault = false }: { children: React.ReactNode; openByDefault?: boolean }) {
+  return (
+    <details className="group rounded-lg border" open={openByDefault}>
+      <summary className="cursor-pointer select-none p-3 text-sm font-medium text-muted-foreground hover:text-foreground">Change by hand (optional)</summary>
+      <div className="space-y-4 border-t p-3">{children}</div>
+    </details>
+  );
+}
+
+const INTENT_LABEL: Record<string, string> = { informational: "Learn something (informational)", commercial: "Compare options (commercial)", transactional: "Buy or sign up (transactional)", navigational: "Find a specific site (navigational)" };
+const num = (n: number | null) => (n === null ? "—" : n.toLocaleString());
+const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
 /* ------------------------------------------------------------ the per-post panel ------------------------------------------------------------ */
 
 function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVerifyRow; view: WpVerifyView; onSaved: () => void }) {
@@ -199,12 +218,28 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
       </div>
       {noGsc && (
         <p className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
-          Google Search Console is not available for this blog ({gsc.reason}), so the app cannot fetch Google data. You can still fill in steps 1 to 3 by hand.
+          Google Search Console is not available for this blog ({gsc.reason}), so the Google parts can&apos;t be checked automatically. You can still fill them in by hand.
         </p>
       )}
 
       {/* 1. Intent and demand */}
       <Step n={1} title="Search intent and demand" question="Does the post match what people search for?" r={row.tracks.intent} open={open === 1} onToggle={() => toggle(1)}>
+        {rec?.intent?.auto && (
+          <div className="space-y-2 rounded-lg border p-3 text-sm">
+            <div className="flex items-center justify-between gap-2"><p className="font-medium">What AuditPilot found</p><AutoBadge /></div>
+            <p><b>Main search phrase:</b> {rec.intent.primaryQuery || "—"}</p>
+            <p><b>What the reader wants:</b> {rec.intent.intent ? INTENT_LABEL[rec.intent.intent] : "not known yet"}</p>
+            {rec.intent.demandAll && rec.intent.demandAll.length > 0 && (
+              <table className="w-full text-xs">
+                <thead className="text-left text-muted-foreground"><tr><th className="p-1">Source</th><th className="p-1 text-right">Searches / month</th><th className="p-1 text-right">Cost per click</th><th className="p-1 text-right">Competition</th></tr></thead>
+                <tbody>{rec.intent.demandAll.map((d) => <tr key={d.source} className="border-t"><td className="p-1">{d.source}</td><td className="p-1 text-right">{num(d.volume)}</td><td className="p-1 text-right">{d.cpc === null ? "—" : `$${d.cpc.toFixed(2)}`}</td><td className="p-1 text-right">{d.competition ?? "—"}</td></tr>)}</tbody>
+              </table>
+            )}
+            {rec.intent.gap && <p><b>What may be missing:</b> {rec.intent.gap}</p>}
+            {rec.intent.at && <p className="text-xs text-muted-foreground">Checked {when(rec.intent.at)}</p>}
+          </div>
+        )}
+        <ByHand openByDefault={!rec?.intent}>
         <Field label="Main search phrase" hint={row.post.focusKeyword ? `Yoast focus keyword: ${row.post.focusKeyword}` : "The phrase people type into Google to find this post."}>
           <Input value={it.primaryQuery} placeholder="e.g. devops pipeline best practices" onChange={(e) => setIt({ ...it, primaryQuery: e.target.value })} />
         </Field>
@@ -264,10 +299,26 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
             {spin("intent")} Save
           </Button>
         </div>
+        </ByHand>
       </Step>
 
       {/* 2. Editorial */}
       <Step n={2} title="Editorial sign-off" question="Has an editor checked and approved the post?" r={row.tracks.editorial} open={open === 2} onToggle={() => toggle(2)}>
+        {rec?.editorial?.auto && rec.editorial.reviewer === AUTO_REVIEWER && (
+          <div className="space-y-2 rounded-lg border p-3 text-sm">
+            <div className="flex items-center justify-between gap-2"><p className="font-medium">Automatic review</p><AutoBadge /></div>
+            <ul className="space-y-1.5">
+              {rec.editorial.auto.checks.map((c) => (
+                <li key={c.key} className="flex items-start gap-2">
+                  {c.ok ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" /> : <XCircle className="mt-0.5 size-4 shrink-0 text-warning-ink" />}
+                  <span><span className="font-medium">{c.label}</span><span className="block text-xs text-muted-foreground">{c.detail}</span></span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">Reviewed {rec.editorial.reviewDate}. The app checks structure, repetition, examples and that linked sources open. It cannot judge if every fact is true, so a person can still review below.</p>
+          </div>
+        )}
+        <ByHand openByDefault={!rec?.editorial}>
         <div className="space-y-2">
           <Tick checked={ed.answersMainQuestion} onChange={(v) => setEd({ ...ed, answersMainQuestion: v })}>It answers the main question</Tick>
           <Tick checked={ed.factsVerified} onChange={(v) => setEd({ ...ed, factsVerified: v })}>Facts and technical steps checked against reliable sources</Tick>
@@ -286,6 +337,7 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
           <Button variant="ghost" disabled={busy !== null} onClick={() => saveEditorial("", "Saved for later.")}>{spin("ed-draft")} Save for later</Button>
         </div>
         {(!ed.reviewer.trim() || !allTicked) && <p className="text-xs text-muted-foreground">To approve, tick every box and enter the editor&apos;s name.</p>}
+        </ByHand>
       </Step>
 
       {/* 3. Indexing */}
@@ -296,13 +348,13 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
             <p><b>Status:</b> {rec.indexing.coverageState || rec.indexing.verdict || "—"}</p>
             <p className="break-all"><b>Google-selected canonical:</b> {rec.indexing.googleCanonical ?? "not recorded"}</p>
             {rec.indexing.lastCrawlTime && <p><b>Last crawled:</b> {rec.indexing.lastCrawlTime.slice(0, 10)}</p>}
-            <p className="text-xs text-muted-foreground">{rec.indexing.source === "gsc" ? "From URL Inspection" : "Recorded by hand"} on {rec.indexing.checkedAt.slice(0, 10)}</p>
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">{rec.indexing.source === "gsc" ? <><AutoBadge>Google URL Inspection</AutoBadge> checked</> : "Recorded by hand"} on {rec.indexing.checkedAt.slice(0, 10)}</p>
           </div>
         )}
         {!noGsc ? (
-          <Button disabled={busy !== null} onClick={() => send("inspect", { section: "gsc", action: "inspect" }, "Checked with Google.")}>{spin("inspect")} Check with Google now</Button>
+          <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => send("inspect", { section: "gsc", action: "inspect" }, "Checked with Google.")}>{spin("inspect")} Check with Google again now</Button>
         ) : (
-          <>
+          <ByHand openByDefault={!rec?.indexing}>
             <ol className="list-decimal space-y-1 pl-5 text-sm">
               <li>Open <a className="underline" href="https://search.google.com/search-console" target="_blank" rel="noreferrer">Search Console</a> and paste the post&apos;s URL in the search bar at the top.</li>
               <li>Read what it says, then record it here.</li>
@@ -315,7 +367,7 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
               <Field label="Checked on"><Input type="date" value={ix.checkedOn} onChange={(e) => setIx({ ...ix, checkedOn: e.target.value })} /></Field>
             </div>
             <Button disabled={busy !== null || !ix.indexed} onClick={() => send("indexing", { section: "indexing", coverageState: ix.indexed === "yes" ? "Submitted and indexed" : "Not indexed", googleCanonical: ix.googleCanonical, checkedOn: ix.checkedOn }, "Saved step 3.")}>{spin("indexing")} Save</Button>
-          </>
+          </ByHand>
         )}
       </Step>
 
@@ -336,6 +388,9 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
               <Input type="date" className="max-w-48" value={pf.publishedAt} onChange={(e) => setPf({ ...pf, publishedAt: e.target.value })} />
               <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => send("published", { section: "performance", publishedAt: pf.publishedAt || null }, "Saved the date.")}>{spin("published")} Save date</Button>
             </div>
+            {perf?.publishedFrom && perf.publishedFrom !== "manual" && perf.publishedAt && (
+              <p className="flex items-center gap-2 text-xs text-muted-foreground"><AutoBadge /> Taken from {perf.publishedFrom === "agents" ? "the date the agents' fix went live" : "the post's last change in WordPress"}.</p>
+            )}
             {row.post.modified && <p className="text-xs text-muted-foreground">Last changed in WordPress on {row.post.modified.slice(0, 10)}.</p>}
           </li>
           <li className="space-y-2">
@@ -362,6 +417,7 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
                 ))}
               </tbody>
             </table>
+            {perf?.reviewedBy === AUTO_REVIEWER && <p className="flex items-center gap-2 text-xs text-muted-foreground"><AutoBadge /> Reviewed automatically on {perf.reviewedAt?.slice(0, 10)}.</p>}
             <div className="flex flex-wrap items-end gap-2 pt-2">
               <div className="min-w-40 flex-1"><Field label="Reviewed by"><Input value={pf.reviewedBy} onChange={(e) => setPf({ ...pf, reviewedBy: e.target.value })} /></Field></div>
               <Button disabled={busy !== null || !pf.reviewedBy.trim()} onClick={() => send("reviewed", { section: "performance", reviewedBy: pf.reviewedBy }, "Marked as reviewed.")}>{spin("reviewed")} Mark reviewed</Button>
@@ -369,6 +425,49 @@ function PostPanel({ siteId, row, view, onSaved }: { siteId: string; row: WpVeri
           </div>
         )}
       </Step>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ automatic run status ------------------------------------------------------------ */
+
+function AutoRunBar({ last, running, starting, onRun }: { last: WpVerifyView["auto"]["last"]; running: boolean; starting: boolean; onRun: () => void }) {
+  const src = last?.sources;
+  const sources = src ? [["Search Console", src.searchConsole], ["Semrush", src.semrush], ["Keyword Planner", src.keywordPlanner]] as const : null;
+  const missing = sources?.filter(([, on]) => !on).map(([n]) => n) ?? [];
+  return (
+    <div className="mb-4 space-y-2 rounded-xl border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="flex items-center gap-2 font-medium"><Sparkles className="size-4 text-primary" /> Automatic checks</p>
+          <p className="text-sm text-muted-foreground">
+            {running ? "Running now…" : last?.finishedAt ? `Last run ${when(last.finishedAt)} · ${last.posts} posts checked` : "Not run yet. They run by themselves after every audit."}
+          </p>
+        </div>
+        <Button size="sm" disabled={running || starting} onClick={onRun}>
+          {running || starting ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} {running ? "Running…" : "Run automatic checks now"}
+        </Button>
+      </div>
+      {sources && (
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          {sources.map(([name, on]) => (
+            <span key={name} className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5", on ? "bg-success-soft text-success" : "bg-muted text-muted-foreground")}>
+              {on ? <CheckCircle2 className="size-3" /> : <XCircle className="size-3" />} {name}
+            </span>
+          ))}
+        </div>
+      )}
+      {missing.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Not connected: {missing.join(", ")}. <Link href="/settings#integrations" className="underline">Connect in Settings → Keyword data</Link> to fill in more checks automatically.
+        </p>
+      )}
+      {last && last.problems.length > 0 && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-warning-ink">{last.problems.length} problem{last.problems.length === 1 ? "" : "s"} during the last run</summary>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">{last.problems.slice(0, 20).map((p, i) => <li key={i}>{p}</li>)}</ul>
+        </details>
+      )}
     </div>
   );
 }
@@ -381,6 +480,26 @@ export function BlogVerification({ siteId }: { siteId: string }) {
   const { data, error, loading, reload } = useApi(() => api.wpVerify(siteId), [siteId]);
   const [open, setOpen] = useState<number | null>(null);
   const [onlyOpen, setOnlyOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const running = data?.auto.running ?? false;
+  // While an automatic run is going, refresh every few seconds so results appear as they come in.
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(reload, 4000);
+    return () => clearInterval(t);
+  }, [running, reload]);
+  const runNow = async () => {
+    setStarting(true);
+    try {
+      await api.wpVerifyRun(siteId);
+      toast.success("Automatic checks started. Results appear here as they finish.");
+      reload();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setStarting(false);
+    }
+  };
   const done = useMemo(() => {
     const rows = data?.rows ?? [];
     const n = (k: TrackKey) => rows.filter((r) => r.tracks[k].status === "verified").length;
@@ -401,9 +520,11 @@ export function BlogVerification({ siteId }: { siteId: string }) {
   return (
     <SectionCard
       title="Verification"
-      description="After a post is fixed, four more checks confirm it is right for readers and for Google. Click a post to work through them."
+      description="After a post is fixed, four more checks confirm it is right for readers and for Google. AuditPilot runs them automatically after every audit. Click a post to see the details."
       actions={<Button asChild size="sm" variant="outline"><a href={`/api/wordpress/sites/${encodeURIComponent(siteId)}/verify/export`}><Download className="size-4" /> Download CSV</a></Button>}
     >
+      <AutoRunBar last={data.auto.last} running={running} starting={starting} onRun={runNow} />
+
       {data.needsAudit && <p className="mb-4 rounded-lg bg-warning-soft p-3 text-sm text-warning-ink">Click <b>Audit now</b> at the top of the page to list this blog&apos;s posts here.</p>}
 
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
@@ -423,8 +544,8 @@ export function BlogVerification({ siteId }: { siteId: string }) {
 
       {!data.gsc.connected && (
         <p className="mb-4 rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
-          Google Search Console is not available for this blog ({data.gsc.reason}), so Google data shows as Not verified. You can still fill in the checks by hand.{" "}
-          <Link href="/settings" className="underline">Connect it in Settings</Link>
+          Google Search Console is not available for this blog ({data.gsc.reason}), so Google data shows as Not verified.{" "}
+          <Link href="/settings#integrations" className="underline">Connect it in Settings → Keyword data</Link>
         </p>
       )}
 

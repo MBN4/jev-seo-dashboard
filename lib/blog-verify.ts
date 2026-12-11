@@ -57,6 +57,10 @@ export interface IntentRecord {
   gscQueriesAt: string | null;
   by: string;
   at: string | null;
+  /** Filled in by AuditPilot's automatic run (not typed by a person) */
+  auto?: boolean;
+  /** Every demand figure found (Semrush, Google Keyword Planner) */
+  demandAll?: Array<{ source: string; volume: number | null; cpc: number | null; competition: string | null }>;
 }
 
 export interface EditorialRecord {
@@ -70,6 +74,15 @@ export interface EditorialRecord {
   aiSectionsChecked: boolean | null;
   result: "passed" | "changes_requested" | "";
   notes: string;
+  /** Present when AuditPilot reviewed the post automatically: each check and what it found */
+  auto?: { checks: EditorialCheck[]; contentModified: string | null } | null;
+}
+
+export interface EditorialCheck {
+  key: "answers" | "repetition" | "examples" | "sources" | "length";
+  label: string;
+  ok: boolean;
+  detail: string;
 }
 
 export interface IndexingRecord {
@@ -92,6 +105,8 @@ export interface PerformanceRecord {
   reviewedBy: string;
   reviewedAt: string | null;
   notes: string;
+  /** Where the publication date came from: the agents' fix, WordPress's last change, or a person */
+  publishedFrom?: "agents" | "wordpress" | "manual";
 }
 
 export interface PostVerification {
@@ -167,7 +182,7 @@ export function intentStatus(r: IntentRecord | null, gsc: GscAccess): CheckResul
 
 export function editorialStatus(r: EditorialRecord | null, hasAiSections: boolean): CheckResult {
   if (!r || !r.reviewer.trim()) return { status: "pending", summary: hasAiSections ? "Waiting for an editor. This post has AI-added sections to check for repetition." : "Waiting for an editor." };
-  if (r.result === "changes_requested") return { status: "pending", summary: `${r.reviewer} asked for changes on ${r.reviewDate || "an unrecorded date"}${r.notes.trim() ? `: ${r.notes.trim()}` : ""}.` };
+  if (r.result === "changes_requested") return { status: "pending", summary: `${r.reviewer} asked for changes on ${r.reviewDate || "an unrecorded date"}${r.notes.trim() ? `: ${r.notes.trim().replace(/[.\s]+$/, "")}` : ""}.` };
   const todo = [
     !r.reviewDate && "review date",
     !r.answersMainQuestion && "answers the main question",
@@ -318,4 +333,110 @@ export function toCsv(rows: Array<{ url: string; title: string; tracks: PostTrac
     ].map(cell).join(",");
   });
   return [head.join(","), ...lines].join("\n") + "\n";
+}
+
+// ------------------------------------------------------------------ automatic checks (pure)
+
+export const AUTO_REVIEWER = "AuditPilot (automatic)";
+
+const STOP = new Set("a an and are as at be by can do for from how i in is it its of on or our the this to vs what when where which who why will with you your".split(" "));
+export const keyTerms = (q: string) => q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w));
+
+/** Rough intent from the words of a query, used when Semrush has no intent for it. */
+export function classifyIntent(q: string): Intent {
+  const s = ` ${q.toLowerCase()} `;
+  if (/ (buy|price|prices|pricing|cost|costs|hire|quote|order|discount|coupon|cheap|for sale|near me|services?|company|agency) /.test(s)) return "transactional";
+  if (/ (best|top|vs|versus|review|reviews|compare|comparison|alternatives?) /.test(s)) return "commercial";
+  if (/ (login|log in|sign in|website|official|contact|careers) /.test(s)) return "navigational";
+  return "informational";
+}
+
+/** Visible text of WordPress content (blocks and tags removed). */
+export function plainText(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<\/(p|h[1-6]|li|div|tr|blockquote)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&#8217;|&rsquo;/g, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s*/g, "\n")
+    .trim();
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+const shingles = (s: string) => {
+  const w = norm(s).split(" ");
+  const out = new Set<string>();
+  for (let i = 0; i + 5 <= w.length; i++) out.add(w.slice(i, i + 5).join(" "));
+  return out;
+};
+
+/** Searches the post ranks badly for, or does not cover in its text. */
+export function findGaps(queries: QueryRow[], text: string): string[] {
+  const t = ` ${norm(text)} `;
+  const totalImpr = queries.reduce((n, q) => n + q.impressions, 0);
+  const min = Math.max(5, totalImpr * 0.02);
+  const gaps: string[] = [];
+  const low = queries.filter((q) => q.impressions >= min && q.position > 10).slice(0, 5);
+  if (low.length) gaps.push(`Ranks on page 2 or lower for: ${low.map((q) => `“${q.query}” (position ${q.position.toFixed(0)})`).join(", ")}.`);
+  const missing = queries
+    .filter((q) => q.impressions >= min)
+    .filter((q) => {
+      const terms = keyTerms(q.query);
+      return terms.length > 0 && terms.filter((w) => t.includes(` ${w}`)).length / terms.length < 0.6;
+    })
+    .slice(0, 5);
+  if (missing.length) gaps.push(`Not covered in the text: ${missing.map((q) => `“${q.query}”`).join(", ")}.`);
+  return gaps;
+}
+
+/** Automatic editorial review of one post. The link check result comes from the server. */
+export function editorialChecks(input: { title: string; html: string; primaryQuery: string; links: { checked: number; broken: string[] } }): EditorialCheck[] {
+  const text = plainText(input.html);
+  const words = text.split(/\s+/).filter(Boolean);
+  const terms = keyTerms(input.primaryQuery);
+  const opening = ` ${norm(`${input.title} ${words.slice(0, 150).join(" ")}`)} `;
+  const found = terms.filter((w) => opening.includes(` ${w}`));
+  const headings = [...input.html.matchAll(/<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/gi)].map((m) => norm(m[1].replace(/<[^>]+>/g, "")));
+  const dupHeadings = headings.filter((h, i) => h && headings.indexOf(h) !== i);
+  const sentences = text.split(/(?<=[.!?])\s+/).map(norm).filter((x) => x.length >= 40);
+  const dupSentences = sentences.filter((x, i) => sentences.indexOf(x) !== i);
+  const paras = text.split("\n").filter((p) => p.split(" ").length >= 25);
+  let nearDup = 0;
+  for (let i = 0; i < paras.length; i++)
+    for (let j = i + 1; j < paras.length; j++) {
+      const a = shingles(paras[i]);
+      const b = shingles(paras[j]);
+      const inter = [...a].filter((x) => b.has(x)).length;
+      if (a.size && b.size && inter / Math.min(a.size, b.size) >= 0.5) nearDup++;
+    }
+  const exampleCue = /\b(for example|for instance|e\.g\.|such as|example|case study|step \d)\b/i.test(text) || /<(ol|ul|table|pre|code)\b/i.test(input.html);
+  const repeated = dupHeadings.length + dupSentences.length + nearDup;
+  return [
+    {
+      key: "answers",
+      label: "Answers the main question",
+      ok: terms.length === 0 ? true : found.length / terms.length >= 0.6 && headings.length > 0,
+      detail: terms.length === 0
+        ? "No search phrase to compare with."
+        : `${found.length} of ${terms.length} words of “${input.primaryQuery}” appear in the title or opening; ${headings.length} section heading${headings.length === 1 ? "" : "s"}.`,
+    },
+    { key: "length", label: "Enough depth", ok: words.length >= 300, detail: `${words.length} words.` },
+    {
+      key: "repetition",
+      label: "No repetition (including AI-added sections)",
+      ok: repeated === 0,
+      detail: repeated === 0 ? "No repeated headings, sentences or paragraphs." : [dupHeadings.length && `${dupHeadings.length} repeated heading${dupHeadings.length === 1 ? "" : "s"}`, dupSentences.length && `${dupSentences.length} repeated sentence${dupSentences.length === 1 ? "" : "s"}`, nearDup && `${nearDup} near-duplicate paragraph pair${nearDup === 1 ? "" : "s"}`].filter(Boolean).join(", ") + ".",
+    },
+    { key: "examples", label: "Has examples or steps", ok: exampleCue, detail: exampleCue ? "Contains examples, a list, a table or code." : "No example, list, table or code found." },
+    {
+      key: "sources",
+      label: "Linked sources work",
+      ok: input.links.broken.length === 0,
+      detail: input.links.checked === 0 ? "No outside sources are linked, so facts cannot be traced to a source." : input.links.broken.length ? `Broken: ${input.links.broken.slice(0, 3).join(", ")}${input.links.broken.length > 3 ? "…" : ""}` : `${input.links.checked} outside link${input.links.checked === 1 ? "" : "s"} checked; all work.`,
+    },
+  ];
 }

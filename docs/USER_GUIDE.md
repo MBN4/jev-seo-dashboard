@@ -189,7 +189,11 @@ The first day shows only what is open. Comparisons start from the second report.
 
 ### Verification: four checks per post
 
-Open a blog and choose the **Verification** tab. Every post has five statuses: SEO fixes (from AuditPilot), Intent, Editorial, Indexing and Performance. Click a post to fill them in:
+Open a blog and choose the **Verification** tab. Every post has five statuses: SEO fixes (from AuditPilot), Intent, Editorial, Indexing and Performance.
+
+**You don't need to fill these in.** AuditPilot runs all four checks by itself after every audit. The box at the top shows when it last ran and which data sources it used. Click **Run automatic checks now** to run them straight away. To get the most out of it, connect Search Console, Semrush and Google Keyword Planner in **Settings → Keyword data**. Anything marked **Automatic** was done by the app.
+
+To change a result yourself, click a post, open a step and use **Change by hand**. The app never overwrites what a person entered. By hand, the steps are:
 
 1. **Intent:** click "Load Search Console queries", search the main query in Google, and write the primary query, the reader's intent and the gap to fix. Add Semrush or Keyword Planner volume if you have it.
 2. **Editorial:** the reviewer ticks the boxes, writes the sources they checked, picks "Passed" and saves.

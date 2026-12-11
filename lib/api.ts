@@ -13,6 +13,14 @@ import type { verificationView } from "@/lib/server/blog-verify";
 import type { PostVerification } from "@/lib/blog-verify";
 export type WpVerifyView = Awaited<ReturnType<typeof verificationView>>;
 export type WpVerifyRow = WpVerifyView["rows"][number];
+export interface IntegrationStatus {
+  country: string;
+  countries: Array<{ code: string; name: string }>;
+  semrush: { configured: boolean; hint: string | null };
+  keywordPlanner: { configured: boolean; connected: boolean; customerId: string | null; loginCustomerId: string | null; clientIdHint: string | null; developerTokenHint: string | null; version: string | null };
+  searchConsole: { configured: boolean; clientEmail: string | null; projectId: string | null; source: string | null };
+}
+
 export type VerifyPatch =
   | { section: "intent"; primaryQuery: string; intent: string; serpNote: string; gap: string; demand: { source: string; volume: string; note: string } | null; by: string }
   | { section: "editorial"; reviewer: string; reviewDate: string; answersMainQuestion: boolean; factsVerified: boolean; sources: string; examplesAccurate: boolean; aiSectionsChecked: boolean | null; result: string; notes: string }
@@ -220,6 +228,12 @@ export const api = {
   wpAnswer: (id: string, key: string, answer: "done" | "wont") => request<{ answered: string }>(`/api/wordpress/sites/${enc(id)}/answer`, { method: "POST", body: JSON.stringify({ key, answer }) }),
   wpLive: () => request<WpLive>(`/api/wordpress/live`),
   wpVerify: (id: string) => request<WpVerifyView>(`/api/wordpress/sites/${enc(id)}/verify`),
+  integrations: () => request<IntegrationStatus>(`/api/integrations`),
+  integrationsCountry: (country: string) => request<IntegrationStatus>(`/api/integrations`, { method: "PATCH", body: JSON.stringify({ country }) }),
+  integrationSave: (name: "semrush" | "keyword-planner", body: Record<string, string>) => request<IntegrationStatus>(`/api/integrations/${name}`, { method: "PUT", body: JSON.stringify(body) }),
+  integrationRemove: (name: "semrush" | "keyword-planner") => request<IntegrationStatus>(`/api/integrations/${name}`, { method: "DELETE" }),
+  integrationTest: (name: "semrush" | "keyword-planner") => request<{ ok: boolean; message: string }>(`/api/integrations/${name}`, { method: "POST" }),
+  wpVerifyRun: (id: string) => request<{ started: boolean }>(`/api/wordpress/sites/${enc(id)}/verify`, { method: "POST" }),
   wpVerifySave: (id: string, postId: number, body: VerifyPatch) => request<{ record: PostVerification }>(`/api/wordpress/sites/${enc(id)}/verify/${postId}`, { method: "PATCH", body: JSON.stringify(body) }),
   wpUpdate: (id: string, body: { autoFix?: boolean; name?: string }) => request<{ site: WpSite & { autoFix: boolean } }>(`/api/wordpress/sites/${enc(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
   setSiteAudits: (siteAudits: boolean) => request<{ keepAuditDays: number | null; siteAudits: boolean }>(`/api/monitor/settings`, { method: "PATCH", body: JSON.stringify({ siteAudits }) }),

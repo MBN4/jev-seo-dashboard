@@ -13,6 +13,7 @@ import { DEFAULT_MAX_PAGES, MAX_TIME_BUDGET } from "@/lib/limits";
 import { SectionCard } from "@/components/common/section-card";
 import { SearchConsoleCard } from "@/components/settings/search-console-card";
 import { PaperclipCard } from "@/components/settings/paperclip-card";
+import { IntegrationsCard } from "@/components/settings/integrations-card";
 import { ErrorState } from "@/components/common/error-state";
 import { LoadingSkeleton } from "@/components/common/loading-skeleton";
 import { ApiKeyInput } from "@/components/settings/api-key-input";
@@ -154,22 +155,29 @@ function DiagnosticsTab() {
 export default function SettingsPage() {
   const [tab, setTab] = useState("keys");
   useEffect(() => {
-    const h = window.location.hash.slice(1);
-    if (["keys", "gsc", "paperclip", "defaults", "diagnostics"].includes(h)) setTab(h);
+    const pick = () => {
+      const h = window.location.hash.slice(1);
+      if (["keys", "gsc", "integrations", "paperclip", "defaults", "diagnostics"].includes(h)) setTab(h);
+    };
+    pick();
+    window.addEventListener("hashchange", pick);
+    return () => window.removeEventListener("hashchange", pick);
   }, []);
   return (
     <div className="space-y-6">
       <PageHeader title="Settings" description="API credentials, audit defaults and system diagnostics." />
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={(v) => { setTab(v); window.history.replaceState(null, "", `#${v}`); }}>
         <TabsList>
           <TabsTrigger value="keys">API keys</TabsTrigger>
           <TabsTrigger value="gsc">Search Console</TabsTrigger>
+          <TabsTrigger value="integrations">Keyword data</TabsTrigger>
           <TabsTrigger value="paperclip">Paperclip</TabsTrigger>
           <TabsTrigger value="defaults">Audit defaults</TabsTrigger>
           <TabsTrigger value="diagnostics">Diagnostics</TabsTrigger>
         </TabsList>
         <TabsContent value="keys" className="mt-4"><KeysTab /></TabsContent>
         <TabsContent value="gsc" className="mt-4"><SearchConsoleCard /></TabsContent>
+        <TabsContent value="integrations" className="mt-4"><IntegrationsCard /></TabsContent>
         <TabsContent value="paperclip" className="mt-4"><PaperclipCard /></TabsContent>
         <TabsContent value="defaults" className="mt-4"><DefaultsTab /></TabsContent>
         <TabsContent value="diagnostics" className="mt-4"><DiagnosticsTab /></TabsContent>
